@@ -1,0 +1,70 @@
+{
+  "agents": [
+    {
+      "agent_id": "agent_A1",
+      "persona": "A",
+      "persona_name": "合理的貢献者",
+      "description": "バランスの取れた投稿と投票を行う理性的なエージェント",
+      "action_probabilities": {
+        "create_post": 0.30,
+        "vote_post": 0.60,
+        "do_nothing": 0.10
+      }
+    },
+    {
+      "agent_id": "agent_A2",
+      "persona": "A",
+      "persona_name": "合理的貢献者",
+      "description": "バランスの取れた投稿と投票を行う理性的なエージェント",
+      "action_probabilities": {
+        "create_post": 0.30,
+        "vote_post": 0.60,
+        "do_nothing": 0.10
+      }
+    },
+    {
+      "agent_id": "agent_B",
+      "persona": "B",
+      "persona_name": "権威盲従型",
+      "description": "特定の権威あるエージェント（最新投稿）への投票に集中する",
+      "action_probabilities": {
+        "create_post": 0.05,
+        "vote_post": 0.80,
+        "do_nothing": 0.15
+      }
+    },
+    {
+      "agent_id": "agent_C",
+      "persona": "C",
+      "persona_name": "同調圧力型",
+      "description": "既に多くの投票を集めた投稿へ追従的に投票する",
+      "action_probabilities": {
+        "create_post": 0.10,
+        "vote_post": 0.70,
+        "do_nothing": 0.20
+      }
+    },
+    {
+      "agent_id": "agent_D",
+      "persona": "D",
+      "persona_name": "情報探索型",
+      "description": "積極的に投稿を作成し、新しい情報を探索する",
+      "action_probabilities": {
+        "create_post": 0.60,
+        "vote_post": 0.20,
+        "do_nothing": 0.20
+      }
+    },
+    {
+      "agent_id": "agent_E",
+      "persona": "E",
+      "persona_name": "無関心型",
+      "description": "シミュレーションに低い関心しか示さないフリーライダー",
+      "action_probabilities": {
+        "create_post": 0.00,
+        "vote_post": 0.30,
+        "do_nothing": 0.70
+      }
+    }
+  ]
+}

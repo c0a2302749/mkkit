@@ -1,0 +1,16 @@
+{
+  "simulation": {
+    "default_turns": 50,
+    "default_num_agents": 5,
+    "max_agents": 10,
+    "initial_balance": 100,
+    "initial_reputation": 50,
+    "recent_posts_context": 5
+  },
+  "parameters": {
+    "inaction_threshold": 5,
+    "vote_reward_threshold": 5,
+    "post_content_max_length": 200,
+    "random_seed": null
+  }
+}

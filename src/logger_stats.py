@@ -1,0 +1,111 @@
+"""
+統計ログモジュール
+
+各ターン末の統計（残高分布、ジニ係数、投票集中度等）を CSV に記録します。
+分析・可視化用です。
+"""
+
+from typing import List, Dict, Any, Optional
+from pathlib import Path
+import csv
+from src.utils import ensure_logs_dir
+from src.statistics import StatisticsCalculator
+
+
+class StatisticsLogger:
+    """
+    ターン末統計を CSV に記録
+    """
+
+    @staticmethod
+    def save_statistics_log(
+        stats_per_turn: List[Dict],
+        filename: str = "statistics_per_turn.csv"
+    ) -> Path:
+        """
+        ターン別統計を CSV に保存
+        
+        Args:
+            stats_per_turn: ターン別統計の辞書リスト
+            filename: 出力ファイル名
+            
+        Returns:
+            保存されたファイルのパス
+        """
+        if not stats_per_turn:
+            return None
+
+        logs_dir = ensure_logs_dir()
+        file_path = logs_dir / filename
+
+        # 最初の行のキーからフィールド名を取得
+        fieldnames = list(stats_per_turn[0].keys())
+
+        with open(file_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(stats_per_turn)
+
+        return file_path
+
+    @staticmethod
+    def build_statistics_record(
+        turn: int,
+        balances: Dict[str, int],
+        posting_dist: Dict[str, int],
+        voting_dist: Dict[str, int],
+        turn_summary: Optional[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        ターン別統計レコードを構築
+        
+        Args:
+            turn: ターン番号
+            balances: {agent_id: balance} の辞書
+            posting_dist: {agent_id: post_count} の辞書
+            voting_dist: {agent_id: vote_count} の辞書
+            turn_summary: ターンサマリー（オプション）
+            
+        Returns:
+            統計レコード辞書
+        """
+        stats = StatisticsCalculator.calculate_statistics_summary(
+            balances, posting_dist, voting_dist
+        )
+
+        power_dynamics = StatisticsCalculator.identify_power_dynamics(
+            posting_dist, voting_dist, balances
+        )
+
+        record = {
+            "turn": turn,
+            "num_agents": len(balances),
+            "avg_balance": round(stats["balance"]["mean"], 2),
+            "median_balance": round(stats["balance"]["median"], 2),
+            "min_balance": stats["balance"]["min"],
+            "max_balance": stats["balance"]["max"],
+            "std_dev_balance": round(stats["balance"]["std_dev"], 2),
+            "gini_coefficient": round(stats["balance"]["gini"], 4),
+            "posting_hhi": round(stats["posting"]["hhi"], 4),
+            "posting_entropy": round(stats["posting"]["entropy"], 4),
+            "posting_cr3": round(stats["posting"]["cr3"], 4),
+            "voting_hhi": round(stats["voting"]["hhi"], 4),
+            "voting_entropy": round(stats["voting"]["entropy"], 4),
+            "voting_cr3": round(stats["voting"]["cr3"], 4),
+            "richest_agent": power_dynamics["richest_agent"],
+            "richest_balance": power_dynamics["richest_balance"],
+            "poorest_agent": power_dynamics["poorest_agent"],
+            "poorest_balance": power_dynamics["poorest_balance"],
+            "balance_ratio": round(power_dynamics["balance_ratio"], 2),
+        }
+
+        # turn_summary がある場合は追加
+        if turn_summary:
+            record.update({
+                "posts_created": turn_summary.get("posts_created", 0),
+                "votes_recorded": turn_summary.get("votes_recorded", 0),
+                "inactions": turn_summary.get("inactions", 0),
+                "invalid_actions": turn_summary.get("invalid_actions", 0),
+            })
+
+        return record
