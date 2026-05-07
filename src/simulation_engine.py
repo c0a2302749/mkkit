@@ -4,6 +4,7 @@
 ターン管理とシミュレーションの全体的な実行フローをオーケストレートします。
 """
 
+import asyncio
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
 from src.models import SimulationState, ActionType, TransactionType
@@ -73,7 +74,7 @@ class SimulationEngine:
         agent_defs = ConfigLoader.get_agents_list(limit=num_agents)
         self.ledger.initialize_agents(agent_defs, initial_balance, initial_reputation)
 
-    def run_turn(self) -> Dict:
+    async def run_turn(self) -> Dict:
         """
         1ターン分の処理を実行
         
@@ -88,19 +89,19 @@ class SimulationEngine:
 
         # --- フェーズ 2: エージェントアクション決定 ---
         all_agents = list(self.state.agents.values())
-        actions = []
-
-        for agent in all_agents:
-            agent_balance = agent.balance
-            action = self.agent_manager.decide_action(
+        
+        # 並列でエージェントアクションを決定
+        action_tasks = [
+            self.agent_manager.decide_action(
                 agent_id=agent.agent_id,
                 recent_posts=recent_posts,
-                agent_balance=agent_balance,
+                agent_balance=agent.balance,
                 turn=turn_num
             )
-
-            if action:
-                actions.append(action)
+            for agent in all_agents
+        ]
+        
+        actions = [action for action in await asyncio.gather(*action_tasks) if action]
 
         # --- フェーズ 3: アクション検証 ---
         incentive_params = self.state.config["incentives"]["actions"]
@@ -195,7 +196,7 @@ class SimulationEngine:
 
         return turn_summary
 
-    def run_simulation(self, verbose: bool = False) -> List[Dict]:
+    async def run_simulation(self, verbose: bool = False) -> List[Dict]:
         """
         シミュレーション全体を実行
         
@@ -208,7 +209,7 @@ class SimulationEngine:
         turn_summaries = []
 
         for turn_num in range(self.state.num_turns):
-            turn_summary = self.run_turn()
+            turn_summary = await self.run_turn()
             turn_summaries.append(turn_summary)
 
             if verbose:

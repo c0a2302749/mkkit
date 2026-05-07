@@ -2,9 +2,12 @@
 Web3 シミュレーション基盤のメインエントリポイント
 
 このスクリプトを実行してシミュレーションを開始します：
-    python main.py --turns 50 --agents 5 --verbose
+    python3 main.py --turns 50 --agents 5 --verbose
+    python3 main.py --llm local --turns 10 --agents 3
+    python3 main.py --llm azure --turns 10 --agents 3
 """
 
+import asyncio
 import argparse
 import sys
 from pathlib import Path
@@ -25,18 +28,17 @@ from src.statistics import StatisticsCalculator
 
 
 def main():
-    """
-    メインエントリポイント
-    """
-    # --- コマンドライン引数の解析 ---
+    """メインエントリポイント"""
     parser = argparse.ArgumentParser(
         description="Web3 シミュレーション基盤 - DAO ガバナンスシミュレータ",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 例:
-  python main.py --turns 50 --agents 5 --verbose
-  python main.py --turns 100 --agents 10
-  python main.py --seed 12345  # 再現性確保
+  python3 main.py --turns 50 --agents 5 --verbose
+  python3 main.py --turns 100 --agents 10
+  python3 main.py --llm local --turns 10 --agents 3
+  python3 main.py --llm azure --turns 10 --agents 3
+  python3 main.py --seed 12345
         """
     )
     parser.add_argument(
@@ -49,7 +51,20 @@ def main():
         "--agents",
         type=int,
         default=5,
-        help="エージェント数（5-10）。デフォルト: 5"
+        help="エージェント数（1-10）。デフォルト: 5"
+    )
+    parser.add_argument(
+        "--balance",
+        type=int,
+        default=100,
+        help="初期トークン残高。デフォルト: 100"
+    )
+    parser.add_argument(
+        "--llm",
+        type=str,
+        default="mock",
+        choices=["mock", "local", "azure"],
+        help="LLMプロバイダ: mock=モック, local=ollama, azure=Azure OpenAI。デフォルト: mock"
     )
     parser.add_argument(
         "--verbose",
@@ -62,15 +77,16 @@ def main():
         default=None,
         help="乱数シード（再現性確保用）"
     )
-    parser.add_argument(
-        "--balance",
-        type=int,
-        default=100,
-        help="初期トークン残高。デフォルト: 100"
-    )
 
     args = parser.parse_args()
+    
+    # 非同期処理を実行
+    asyncio.run(run_simulation_async(args))
 
+
+async def run_simulation_async(args):
+    """非同期でシミュレーションを実行"""
+    
     # --- パラメータ検証 ---
     num_turns = max(1, min(1000, args.turns))
     num_agents = max(1, min(10, args.agents))
@@ -91,6 +107,33 @@ def main():
         print(f"   乱数シード: {args.seed}")
     print()
 
+    # --- LLM プロバイダの初期化 ---
+    llm_provider = None
+    if args.llm != "mock":
+        try:
+            if args.llm == "azure":
+                from src.llm_azure import AzureOpenAIProvider
+                print("🔌 Azure OpenAI プロバイダを初期化中...")
+                llm_provider = AzureOpenAIProvider()
+                await llm_provider.test_connection()
+                print("✓ Azure OpenAI 接続確認完了")
+            elif args.llm == "local":
+                from src.llm_local import LocalLLMProvider
+                print("🔌 ローカルLLMプロバイダを初期化中...")
+                llm_provider = LocalLLMProvider()
+                await llm_provider.test_connection()
+                print("✓ ローカルLLM 接続確認完了")
+        except Exception as e:
+            print(f"⚠️  LLM 接続エラー: {e}")
+            print("   モック実装にフォールバックします")
+            llm_provider = None
+    
+    if llm_provider:
+        print(f"   LLM プロバイダ: {llm_provider.get_provider_name()}")
+    else:
+        print(f"   LLM プロバイダ: モック実装")
+    print()
+
     # --- シミュレーション初期化 ---
     print_section("シミュレーション初期化中...")
     engine = SimulationEngine()
@@ -100,6 +143,11 @@ def main():
         initial_balance=initial_balance,
         random_seed=args.seed
     )
+
+    # LLM プロバイダを AgentManager に設定
+    if llm_provider:
+        engine.agent_manager.llm_provider = llm_provider
+        engine.agent_manager.use_llm = True
 
     # エージェント情報を表示
     print(f"✓ エージェント初期化完了: {num_agents} 体")
@@ -119,8 +167,8 @@ def main():
 
     try:
         for turn_idx in range(num_turns):
-            # ターン実行
-            turn_summary = engine.run_turn()
+            # ターン実行（非同期）
+            turn_summary = await engine.run_turn()
             turn_summaries.append(turn_summary)
 
             # ターン別統計を構築
@@ -146,10 +194,7 @@ def main():
                     f"gini={stats.get('gini_coefficient', 0):.4f}"
                 )
             else:
-                print_progress(
-                    turn_idx + 1, num_turns,
-                    prefix="進捗"
-                )
+                print_progress(turn_idx + 1, num_turns, prefix="進捗")
 
     except KeyboardInterrupt:
         print("\n\n⚠️  シミュレーション中断")
