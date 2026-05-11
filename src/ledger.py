@@ -46,11 +46,15 @@ class Ledger:
             initial_reputation: 初期レピュテーション
         """
         for agent_def in agent_definitions:
+            # per-agent overrides for initial balance/reputation
+            bal = agent_def.get("initial_balance", initial_balance)
+            rep = agent_def.get("initial_reputation", initial_reputation)
+
             agent = Agent(
                 agent_id=agent_def["agent_id"],
                 persona=PersonaType(agent_def["persona"]),
-                balance=initial_balance,
-                reputation=initial_reputation,
+                balance=bal,
+                reputation=rep,
                 consecutive_inaction=0
             )
             self.state.add_agent(agent)
@@ -188,11 +192,11 @@ class Ledger:
             return False
 
         # 残高没収（ただし非負を保持）
-        actual_slashing = min(slashing_amount, agent.balance)
+        actual_slashing = min(abs(slashing_amount), agent.balance)
         agent.balance -= actual_slashing
 
         # レピュテーション低下
-        agent.reputation = max(0, agent.reputation - reputation_penalty)
+        agent.reputation = max(0, agent.reputation - abs(reputation_penalty))
 
         # トランザクション記録
         tx = Transaction(

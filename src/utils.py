@@ -63,6 +63,7 @@ def save_json_result(data: Dict[str, Any], filename: str) -> Path:
     """
     logs_dir = ensure_logs_dir()
     file_path = logs_dir / filename
+    file_path.parent.mkdir(parents=True, exist_ok=True)
     
     with open(file_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
@@ -88,6 +89,7 @@ def save_csv_result(rows: List[Dict[str, Any]], filename: str) -> Path:
     
     logs_dir = ensure_logs_dir()
     file_path = logs_dir / filename
+    file_path.parent.mkdir(parents=True, exist_ok=True)
     
     # ヘッダーを最初の行のキーから取得
     fieldnames = list(rows[0].keys())

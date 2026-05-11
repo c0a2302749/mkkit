@@ -205,6 +205,27 @@ class AgentManager:
         elif persona == PersonaType.APATHETIC:
             return random.choice(votable_posts) if random.random() > 0.5 else None
 
+        elif persona == PersonaType.WHALE:
+            # Whale prefers high-impact targets (popular posts) but may also push influence by voting early.
+            # Choose top post by votes or, with some probability, the most recent to sway trends.
+            if random.random() < 0.7:
+                sorted_by_votes = sorted(votable_posts, key=lambda p: p.get("vote_count", 0), reverse=True)
+                return sorted_by_votes[0]
+            else:
+                return votable_posts[0]
+
+        elif persona == PersonaType.SECURITY_EXPERT:
+            # Security expert prefers to vote against risky/low-quality posts: pick posts with low vote_count
+            # or posts containing keywords that suggest risk. If none, act conservatively.
+            risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish"]
+            for p in votable_posts:
+                content = p.get("content", "").lower()
+                if any(k in content for k in risky_keywords):
+                    return p
+            # otherwise prefer posts with low support to flag or downvote (here we select the min-vote post)
+            sorted_by_votes_asc = sorted(votable_posts, key=lambda p: p.get("vote_count", 0))
+            return sorted_by_votes_asc[0]
+
         return random.choice(votable_posts)
 
     def get_persona_description(self, agent_id: str) -> Optional[str]:

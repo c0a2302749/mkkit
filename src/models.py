@@ -29,6 +29,8 @@ class PersonaType(Enum):
     CONFORMIST = "C"  # 同調圧力型
     INFORMATION_SEEKER = "D"  # 情報探索型
     APATHETIC = "E"  # 無関心型
+    WHALE = "W"  # クジラ（大口保有者）
+    SECURITY_EXPERT = "S"  # セキュリティ専門家
 
 
 @dataclass
@@ -94,12 +96,14 @@ class Post:
         content: 投稿内容（テキスト）
         timestamp: 投稿時刻
         votes: 投票情報のリスト
+        reward_distributed_turn: 報酬を配布したターン番号（None = 未配布）
     """
     post_id: int
     author_id: str
     content: str
     timestamp: datetime = field(default_factory=datetime.now)
     votes: List[Vote] = field(default_factory=list)
+    reward_distributed_turn: Optional[int] = None
 
     def get_vote_count(self) -> int:
         """投票数を取得"""

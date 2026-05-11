@@ -2,11 +2,11 @@
   "incentives": {
     "actions": {
       "create_post": {
-        "cost": -5,
+        "cost": -1,
         "description": "投稿作成コスト"
       },
       "vote_post": {
-        "cost": -1,
+        "cost": -0.5,
         "description": "投票コスト"
       },
       "do_nothing": {
@@ -16,22 +16,22 @@
     },
     "rewards": {
       "post_author": {
-        "per_vote": 0.5,
-        "threshold": 5,
-        "description": "投稿著者への報酬：投票数が閾値を超えた場合、1投票あたり +0.5 Token"
+        "per_vote": 1.5,
+        "threshold": 1,
+        "description": "投稿著者への報酬：1票以上で1票あたり +1.5 Token"
       },
       "curation": {
         "amount": 1,
-        "threshold": 5,
-        "description": "投票者へのキュレーション報酬：投票先が5票以上を集めた場合 +1 Token"
+        "threshold": 1,
+        "description": "投票者へのキュレーション報酬：1票以上を集めた投稿に投票した場合 +1 Token"
       }
     },
     "penalties": {
       "inaction": {
-        "reputation": -10,
-        "slashing": -20,
-        "threshold": 5,
-        "description": "連続無活動ターンが閾値を超えた場合のペナルティ"
+        "reputation": 0,
+        "slashing": 0,
+        "threshold": 9999,
+        "description": "ペナルティ無効化（報酬システムで十分な抑止効果）"
       }
     }
   }

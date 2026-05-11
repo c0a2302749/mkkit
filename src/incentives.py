@@ -47,7 +47,7 @@ class IncentiveEngine:
     ) -> Dict[str, int]:
         """
         投稿著者への報酬を分配
-        投票数が閾値以上の投稿著者に報酬を付与
+        投票数が閾値以上の投稿著者に報酬を付与（1回限り）
         
         Args:
             turn: 現在のターン
@@ -60,6 +60,10 @@ class IncentiveEngine:
         rewards = {}
 
         for post in self.state.posts.values():
+            # 既に報酬配布済みならスキップ
+            if post.reward_distributed_turn is not None:
+                continue
+
             vote_count = post.get_vote_count()
 
             if vote_count >= vote_reward_threshold:
@@ -76,6 +80,9 @@ class IncentiveEngine:
                 )
 
                 rewards[author_id] = rewards.get(author_id, 0) + reward_amount
+                
+                # 報酬配布済みマークを設定
+                post.reward_distributed_turn = turn
 
         return rewards
 
@@ -87,7 +94,7 @@ class IncentiveEngine:
     ) -> Dict[str, int]:
         """
         投票者へのキュレーション報酬を分配
-        高投票に貢献した投票者に報酬を付与
+        高投票に貢献した投票者に報酬を付与（1回限り）
         
         Args:
             turn: 現在のターン
@@ -100,6 +107,10 @@ class IncentiveEngine:
         rewards = {}
 
         for post in self.state.posts.values():
+            # 既に報酬配布済みならスキップ
+            if post.reward_distributed_turn is not None:
+                continue
+
             if post.get_vote_count() >= vote_reward_threshold:
                 # この投稿に投票した全投票者に報酬
                 for voter_id in post.get_voters():
@@ -112,13 +123,16 @@ class IncentiveEngine:
                     )
 
                     rewards[voter_id] = rewards.get(voter_id, 0) + curation_reward
+                
+                # 報酬配布済みマークを設定（投稿著者報酬と同時にマーク）
+                post.reward_distributed_turn = turn
 
         return rewards
 
     def apply_inaction_penalties(
         self,
         turn: int,
-        inaction_threshold: int = 5,
+        inaction_threshold: int = 2,
         reputation_penalty: int = 10,
         slashing_amount: int = 20
     ) -> Dict[str, Tuple[int, int]]:

@@ -62,8 +62,33 @@
       "description": "シミュレーションに低い関心しか示さないフリーライダー",
       "action_probabilities": {
         "create_post": 0.00,
-        "vote_post": 0.30,
+        "vote_post": 0.01,
         "do_nothing": 0.70
+      }
+    }
+    ,
+    {
+      "agent_id": "agent_whale",
+      "persona": "W",
+      "persona_name": "クジラ（大口保有者）",
+      "description": "大量保有で強い影響力を持つ。技術的リスクには疎い設定。",
+      "initial_balance": 1000,
+      "action_probabilities": {
+        "create_post": 0.10,
+        "vote_post": 0.85,
+        "do_nothing": 0.05
+      }
+    },
+    {
+      "agent_id": "agent_sec",
+      "persona": "S",
+      "persona_name": "セキュリティ専門家",
+      "description": "リスク認識が高く、潜在的な危険な投稿を検出・抑制する振る舞いをする。",
+      "initial_reputation": 90,
+      "action_probabilities": {
+        "create_post": 0.20,
+        "vote_post": 0.60,
+        "do_nothing": 0.20
       }
     }
   ]

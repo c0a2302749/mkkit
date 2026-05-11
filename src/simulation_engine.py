@@ -7,7 +7,7 @@
 import asyncio
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
-from src.models import SimulationState, ActionType, TransactionType
+from src.models import SimulationState, ActionType, TransactionType, PersonaType
 from src.ledger import Ledger
 from src.timeline import TimelineManager
 from src.agent_manager import AgentManager
@@ -36,6 +36,14 @@ class SimulationEngine:
         self.agent_manager = AgentManager(self.state)
         self.action_validator = ActionValidator(self.state, self.timeline)
         self.incentive_engine = IncentiveEngine(self.state, self.ledger, self.timeline)
+        self._risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish", "drain"]
+
+    def _is_risky_text(self, text: Optional[str]) -> bool:
+        """簡易キーワードベースでリスク情報を検出"""
+        if not text:
+            return False
+        t = text.lower()
+        return any(k in t for k in self._risky_keywords)
 
     def initialize_simulation(
         self,
@@ -43,7 +51,8 @@ class SimulationEngine:
         num_agents: int = 5,
         initial_balance: int = 100,
         initial_reputation: int = 50,
-        random_seed: Optional[int] = None
+        random_seed: Optional[int] = None,
+        scenario_config: Optional[Dict] = None
     ) -> None:
         """
         シミュレーションを初期化
@@ -67,12 +76,21 @@ class SimulationEngine:
         self.state.config = {
             "simulation": simulation_config.get("simulation", {}),
             "incentives": incentive_config.get("incentives", {}),
+            "scenario": scenario_config or {},
         }
 
         # エージェントをロードして初期化
         self.agent_manager.load_agents_from_config(limit=num_agents)
         agent_defs = ConfigLoader.get_agents_list(limit=num_agents)
         self.ledger.initialize_agents(agent_defs, initial_balance, initial_reputation)
+
+        # シナリオ定義に initial_seed_posts があれば、ターン開始前に初期投稿として投入する
+        if scenario_config:
+            for seed_post in scenario_config.get("initial_seed_posts", []):
+                author_id = seed_post.get("author_id")
+                content = seed_post.get("content")
+                if author_id and content:
+                    self.timeline.add_post(author_id, content)
 
     async def run_turn(self) -> Dict:
         """
@@ -116,6 +134,13 @@ class SimulationEngine:
         posts_created = 0
         votes_recorded = 0
         inactions = 0
+        risky_posts_created = 0
+        risky_votes_recorded = 0
+        security_active_actions = 0
+        whale_votes_recorded = 0
+        security_total_agents = sum(
+            1 for a in all_agents if a.persona == PersonaType.SECURITY_EXPERT
+        )
 
         for action in valid_actions:
             agent = self.state.get_agent(action.agent_id)
@@ -133,11 +158,18 @@ class SimulationEngine:
                 # 投稿を Timeline に追加
                 self.timeline.add_post(action.agent_id, action.content)
                 posts_created += 1
+                if self._is_risky_text(action.content):
+                    risky_posts_created += 1
+
+                if agent and agent.persona == PersonaType.SECURITY_EXPERT:
+                    security_active_actions += 1
 
                 # 無活動カウンターをリセット
                 self.ledger.reset_inaction_counter(action.agent_id)
 
             elif action.action_type == ActionType.VOTE_POST:
+                target_post = self.state.get_post(action.target_post_id) if action.target_post_id else None
+
                 # コスト適用
                 self.ledger.apply_cost(
                     turn=turn_num,
@@ -150,6 +182,14 @@ class SimulationEngine:
                 # Vote を Timeline に記録
                 self.timeline.add_vote(action.target_post_id, action.agent_id)
                 votes_recorded += 1
+
+                if target_post and self._is_risky_text(target_post.content):
+                    risky_votes_recorded += 1
+
+                if agent and agent.persona == PersonaType.SECURITY_EXPERT:
+                    security_active_actions += 1
+                if agent and agent.persona == PersonaType.WHALE:
+                    whale_votes_recorded += 1
 
                 # 無活動カウンターをリセット
                 self.ledger.reset_inaction_counter(action.agent_id)
@@ -190,6 +230,16 @@ class SimulationEngine:
             "votes_recorded": votes_recorded,
             "inactions": inactions,
             "invalid_actions": len(invalid_actions),
+            "risky_posts_created": risky_posts_created,
+            "risky_votes_recorded": risky_votes_recorded,
+            "risky_vote_share": round(risky_votes_recorded / votes_recorded, 4) if votes_recorded > 0 else 0.0,
+            "security_active_actions": security_active_actions,
+            "security_total_agents": security_total_agents,
+            "security_participation_rate": round(
+                security_active_actions / security_total_agents, 4
+            ) if security_total_agents > 0 else 0.0,
+            "whale_votes_recorded": whale_votes_recorded,
+            "seed_posts_count": len(self.state.posts) if turn_num == 1 else 0,
             "statistics": statistics,
             "incentive_summary": incentive_summary,
         }

@@ -33,6 +33,7 @@ class PostTimelineLogger:
         """
         logs_dir = ensure_logs_dir()
         file_path = logs_dir / filename
+        file_path.parent.mkdir(parents=True, exist_ok=True)
 
         data = {
             "total_posts": len(posts),

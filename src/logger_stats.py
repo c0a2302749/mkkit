@@ -37,6 +37,7 @@ class StatisticsLogger:
 
         logs_dir = ensure_logs_dir()
         file_path = logs_dir / filename
+        file_path.parent.mkdir(parents=True, exist_ok=True)
 
         # 最初の行のキーからフィールド名を取得
         fieldnames = list(stats_per_turn[0].keys())
@@ -54,7 +55,8 @@ class StatisticsLogger:
         balances: Dict[str, int],
         posting_dist: Dict[str, int],
         voting_dist: Dict[str, int],
-        turn_summary: Optional[Dict] = None
+        turn_summary: Optional[Dict] = None,
+        extra_fields: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         ターン別統計レコードを構築
@@ -106,6 +108,16 @@ class StatisticsLogger:
                 "votes_recorded": turn_summary.get("votes_recorded", 0),
                 "inactions": turn_summary.get("inactions", 0),
                 "invalid_actions": turn_summary.get("invalid_actions", 0),
+                "risky_posts_created": turn_summary.get("risky_posts_created", 0),
+                "risky_votes_recorded": turn_summary.get("risky_votes_recorded", 0),
+                "risky_vote_share": turn_summary.get("risky_vote_share", 0.0),
+                "security_active_actions": turn_summary.get("security_active_actions", 0),
+                "security_total_agents": turn_summary.get("security_total_agents", 0),
+                "security_participation_rate": turn_summary.get("security_participation_rate", 0.0),
+                "whale_votes_recorded": turn_summary.get("whale_votes_recorded", 0),
             })
+
+        if extra_fields:
+            record.update(extra_fields)
 
         return record

@@ -1,5 +1,6 @@
 # 実行結果ログ
 logs/
+outputs/
 *.csv
 *.json
 

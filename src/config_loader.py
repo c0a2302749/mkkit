@@ -50,6 +50,17 @@ class ConfigLoader:
         return cls._load_json(config_path)
 
     @classmethod
+    def load_scenarios_config(cls) -> Dict[str, Any]:
+        """
+        scenarios_config.json をロード
+
+        Returns:
+            シナリオ設定の辞書
+        """
+        config_path = cls.CONFIG_DIR / "scenarios_config.json"
+        return cls._load_json(config_path)
+
+    @classmethod
     def load_all_configs(cls) -> Dict[str, Any]:
         """
         全設定ファイルをロード
@@ -61,7 +72,20 @@ class ConfigLoader:
             "agents": cls.load_agents_config(),
             "simulation": cls.load_simulation_config(),
             "incentives": cls.load_incentives_config(),
+            "scenarios": cls.load_scenarios_config(),
         }
+
+    @classmethod
+    def get_scenarios_list(cls) -> List[Dict[str, Any]]:
+        """
+        実行シナリオ定義のリストを取得
+
+        Returns:
+            シナリオ定義リスト
+        """
+        config = cls.load_scenarios_config()
+        scenarios = config.get("scenarios", [])
+        return [s for s in scenarios if s.get("enabled", True)]
 
     @classmethod
     def get_agents_list(cls, limit: Optional[int] = None) -> List[Dict]:
