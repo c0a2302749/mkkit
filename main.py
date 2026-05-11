@@ -141,6 +141,7 @@ def calculate_average_turn_metrics(stats_per_turn: list[dict]) -> dict:
         "risky_vote_share",
         "security_active_actions",
         "security_participation_rate",
+        "security_risky_votes",
         "whale_votes_recorded",
     ]
     averages = {}
@@ -349,11 +350,15 @@ async def run_simulation_async(args):
 
         turn_summaries = []
         stats_per_turn = []
+        rationale_logs = []
+        belief_updates = []
 
         try:
             for turn_idx in range(num_turns):
                 turn_summary = await engine.run_turn()
                 turn_summaries.append(turn_summary)
+                rationale_logs.extend(turn_summary.get("action_rationales", []))
+                belief_updates.extend(turn_summary.get("belief_updates", []))
 
                 balances = engine.ledger.get_balance_distribution()
                 posting_dist = engine.timeline.get_posting_distribution()
@@ -417,6 +422,14 @@ async def run_simulation_async(args):
             posts,
             filename=f"{output_prefix}/posts_timeline_{symbol}.json"
         )
+        rationale_path = save_json_result(
+            rationale_logs,
+            f"{output_prefix}/action_rationales_{symbol}.json"
+        )
+        belief_updates_path = save_json_result(
+            belief_updates,
+            f"{output_prefix}/belief_updates_{symbol}.json"
+        )
         summary_path = save_json_result(
             final_stats,
             f"{output_prefix}/simulation_summary_{symbol}.json"
@@ -436,6 +449,8 @@ async def run_simulation_async(args):
         print(f"✓ [{symbol}] 詳細トランザクションログ: {tx_log_path}")
         print(f"✓ [{symbol}] ターン別統計ログ: {stats_log_path}")
         print(f"✓ [{symbol}] 投稿タイムラインログ: {posts_log_path}")
+        print(f"✓ [{symbol}] 意思決定理由ログ: {rationale_path}")
+        print(f"✓ [{symbol}] 信念更新ログ: {belief_updates_path}")
         print(f"✓ [{symbol}] 最終統計サマリー: {summary_path}")
         print(f"   [{symbol}] ジニ係数: {final_stats['gini_coefficient']:.4f}")
 

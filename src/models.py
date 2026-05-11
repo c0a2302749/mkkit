@@ -135,6 +135,7 @@ class TransactionType(Enum):
     COST_VOTE_POST = "cost_vote_post"
     REWARD_POST_AUTHOR = "reward_post_author"
     REWARD_CURATION = "reward_curation"
+    REWARD_SECURITY_INTERVENTION = "reward_security_intervention"
     PENALTY_INACTION = "penalty_inaction"
     PENALTY_SLASHING = "penalty_slashing"
 
@@ -274,11 +275,13 @@ class Action:
         action_type: アクションタイプ
         target_post_id: 対象投稿ID（vote_post時のみ）
         content: 投稿内容（create_post時のみ）
+        rationale: アクション理由（LLM または モック）
     """
     agent_id: str
     action_type: ActionType
     target_post_id: Optional[int] = None
     content: Optional[str] = None
+    rationale: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """アクションを辞書に変換"""
@@ -287,4 +290,45 @@ class Action:
             "action_type": self.action_type.value,
             "target_post_id": self.target_post_id,
             "content": self.content,
+            "rationale": self.rationale,
+        }
+
+
+@dataclass
+class BeliefUpdate:
+    """
+    エージェントの信念更新記録
+    
+    Turn-to-turn で エージェントの意思決定の変化を追跡
+    
+    Attributes:
+        turn: ターン番号
+        agent_id: エージェントID
+        trigger: 信念変化のトリガー（例："Saw SEC_WARNING post 4"）
+        prior_action: 前のターンのアクション
+        posterior_action: 現在のターンのアクション
+        evidence: 判断根拠（rationale から抽出）
+        is_changed: 実際に行動が変わったか
+        description: 人間が読める説明
+    """
+    turn: int
+    agent_id: str
+    trigger: str
+    prior_action: Optional[str]  # 前ターンのアクションタイプ（値）
+    posterior_action: str  # 現在のアクションタイプ（値）
+    evidence: Optional[str]  # 根拠となった情報
+    is_changed: bool  # prior_action != posterior_action
+    description: str  # 説明テキスト
+
+    def to_dict(self) -> Dict[str, Any]:
+        """信念更新をJSON形式に変換"""
+        return {
+            "turn": self.turn,
+            "agent_id": self.agent_id,
+            "trigger": self.trigger,
+            "prior_action": self.prior_action,
+            "posterior_action": self.posterior_action,
+            "evidence": self.evidence,
+            "is_changed": self.is_changed,
+            "description": self.description,
         }

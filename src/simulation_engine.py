@@ -7,7 +7,7 @@
 import asyncio
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
-from src.models import SimulationState, ActionType, TransactionType, PersonaType
+from src.models import SimulationState, ActionType, TransactionType, PersonaType, BeliefUpdate
 from src.ledger import Ledger
 from src.timeline import TimelineManager
 from src.agent_manager import AgentManager
@@ -37,6 +37,7 @@ class SimulationEngine:
         self.action_validator = ActionValidator(self.state, self.timeline)
         self.incentive_engine = IncentiveEngine(self.state, self.ledger, self.timeline)
         self._risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish", "drain"]
+        self.previous_actions: Dict[str, ActionType] = {}  # 前ターンのアクション記録
 
     def _is_risky_text(self, text: Optional[str]) -> bool:
         """簡易キーワードベースでリスク情報を検出"""
@@ -125,10 +126,59 @@ class SimulationEngine:
         incentive_params = self.state.config["incentives"]["actions"]
         create_post_cost = incentive_params["create_post"]["cost"]
         vote_post_cost = incentive_params["vote_post"]["cost"]
+        incentive_params_rewards = self.state.config["incentives"]["rewards"]
+        security_intervention_reward = incentive_params_rewards.get("security_expert", {}).get("amount", 0.5)
 
         valid_actions, invalid_actions = self.action_validator.validate_batch_actions(
             actions, create_post_cost, vote_post_cost
         )
+        invalid_reason_map = {
+            (a.agent_id, a.action_type.value, a.target_post_id): reason
+            for a, reason in invalid_actions
+        }
+
+        action_rationales = []
+        for action in actions:
+            key = (action.agent_id, action.action_type.value, action.target_post_id)
+            invalid_reason = invalid_reason_map.get(key)
+            action_rationales.append({
+                "turn": turn_num,
+                "agent_id": action.agent_id,
+                "action_type": action.action_type.value,
+                "target_post_id": action.target_post_id,
+                "rationale": action.rationale,
+                "is_valid": invalid_reason is None,
+                "invalid_reason": invalid_reason,
+            })
+
+        # --- 信念更新を追跡 ---
+        belief_updates = []
+        for action in valid_actions:
+            prior_action = self.previous_actions.get(action.agent_id)
+            posterior_action = action.action_type.value
+            is_changed = prior_action is not None and prior_action != posterior_action
+            
+            if is_changed:
+                # 信念が変わった場合のみ記録
+                trigger = f"Changed from {prior_action} to {posterior_action}"
+                description = (
+                    f"{action.agent_id}: {prior_action} → {posterior_action} "
+                    f"(Evidence: {action.rationale[:100] if action.rationale else 'N/A'})"
+                )
+                belief_update = BeliefUpdate(
+                    turn=turn_num,
+                    agent_id=action.agent_id,
+                    trigger=trigger,
+                    prior_action=prior_action,
+                    posterior_action=posterior_action,
+                    evidence=action.rationale,
+                    is_changed=is_changed,
+                    description=description,
+                )
+                belief_updates.append(belief_update.to_dict())
+            
+            # 次ターンへ向けて現在のアクションを記録
+            self.previous_actions[action.agent_id] = action.action_type.value
 
         # --- フェーズ 4: 状態更新 ---
         posts_created = 0
@@ -137,6 +187,7 @@ class SimulationEngine:
         risky_posts_created = 0
         risky_votes_recorded = 0
         security_active_actions = 0
+        security_risky_votes = 0
         whale_votes_recorded = 0
         security_total_agents = sum(
             1 for a in all_agents if a.persona == PersonaType.SECURITY_EXPERT
@@ -185,6 +236,15 @@ class SimulationEngine:
 
                 if target_post and self._is_risky_text(target_post.content):
                     risky_votes_recorded += 1
+                    if agent and agent.persona == PersonaType.SECURITY_EXPERT:
+                        security_risky_votes += 1
+                        self.ledger.apply_reward(
+                            turn=turn_num,
+                            agent_id=action.agent_id,
+                            reward=security_intervention_reward,
+                            reason=f"Security Expert intervention reward for risky post {action.target_post_id}",
+                            tx_type=TransactionType.REWARD_SECURITY_INTERVENTION,
+                        )
 
                 if agent and agent.persona == PersonaType.SECURITY_EXPERT:
                     security_active_actions += 1
@@ -200,7 +260,6 @@ class SimulationEngine:
                 inactions += 1
 
         # --- フェーズ 5: 報酬・ペナルティ計算 ---
-        incentive_params_rewards = self.state.config["incentives"]["rewards"]
         incentive_params_penalties = self.state.config["incentives"]["penalties"]
 
         vote_threshold = incentive_params_rewards["post_author"]["threshold"]
@@ -238,8 +297,11 @@ class SimulationEngine:
             "security_participation_rate": round(
                 security_active_actions / security_total_agents, 4
             ) if security_total_agents > 0 else 0.0,
+            "security_risky_votes": security_risky_votes,
             "whale_votes_recorded": whale_votes_recorded,
             "seed_posts_count": len(self.state.posts) if turn_num == 1 else 0,
+            "action_rationales": action_rationales,
+            "belief_updates": belief_updates,
             "statistics": statistics,
             "incentive_summary": incentive_summary,
         }

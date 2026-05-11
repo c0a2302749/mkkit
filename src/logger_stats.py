@@ -114,6 +114,7 @@ class StatisticsLogger:
                 "security_active_actions": turn_summary.get("security_active_actions", 0),
                 "security_total_agents": turn_summary.get("security_total_agents", 0),
                 "security_participation_rate": turn_summary.get("security_participation_rate", 0.0),
+                "security_risky_votes": turn_summary.get("security_risky_votes", 0),
                 "whale_votes_recorded": turn_summary.get("whale_votes_recorded", 0),
             })
 

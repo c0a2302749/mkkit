@@ -65,6 +65,14 @@ class AgentManager:
     ) -> Optional[Action]:
         """LLM を使用してアクションを決定"""
         try:
+            # Security Expert: 危険投稿を見つけた場合は警告投稿を優先
+            if agent.persona == PersonaType.SECURITY_EXPERT:
+                risky_posts = [p for p in recent_posts if self._is_risky_post(p)]
+                if risky_posts:
+                    target = risky_posts[0]
+                    if not self._has_security_warning_for_post(agent_id, target.get("post_id")):
+                        return self._create_security_warning_action(agent_id, target)
+
             system_prompt = PromptEngine.get_system_prompt(agent.persona)
             incentive_config = ConfigLoader.load_incentives_config()
             incentives = incentive_config.get("incentives", {})
@@ -103,7 +111,8 @@ class AgentManager:
                 return Action(
                     agent_id=agent_id,
                     action_type=ActionType.CREATE_POST,
-                    content=content
+                    content=content,
+                    rationale=response_data.get("reasoning", "LLM chose create_post")
                 )
             elif action_type == ActionType.VOTE_POST:
                 target_post_id = response_data.get("target_post_id")
@@ -111,9 +120,14 @@ class AgentManager:
                     return Action(
                         agent_id=agent_id,
                         action_type=ActionType.VOTE_POST,
-                        target_post_id=target_post_id
+                        target_post_id=target_post_id,
+                        rationale=response_data.get("reasoning", "LLM chose vote_post")
                     )
-            return Action(agent_id=agent_id, action_type=ActionType.DO_NOTHING)
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale=response_data.get("reasoning", "LLM chose do_nothing")
+            )
 
         except LLMError as e:
             print(f"⚠️  LLM エラー (agent={agent_id}): {e}")
@@ -144,7 +158,11 @@ class AgentManager:
         elif action_type == ActionType.VOTE_POST:
             return self._vote_post_action(agent_id, recent_posts)
         else:
-            return Action(agent_id=agent_id, action_type=ActionType.DO_NOTHING)
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale=f"Mock: agent {agent_id} selected do_nothing by probability"
+            )
 
     def _get_action_probabilities(self, persona: PersonaType) -> Dict[str, float]:
         """ペルソナのアクション確率分布を取得"""
@@ -160,7 +178,8 @@ class AgentManager:
         return Action(
             agent_id=agent_id,
             action_type=ActionType.CREATE_POST,
-            content=content
+            content=content,
+            rationale=f"Mock: agent {agent_id} selected create_post by probability"
         )
 
     def _vote_post_action(
@@ -168,18 +187,69 @@ class AgentManager:
     ) -> Optional[Action]:
         """投票アクションを生成"""
         if not recent_posts:
-            return Action(agent_id=agent_id, action_type=ActionType.DO_NOTHING)
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale="Mock: no recent posts available"
+            )
 
         agent = self.state.get_agent(agent_id)
         target_post = self._select_vote_target(agent.persona, recent_posts, agent_id)
 
         if not target_post:
-            return Action(agent_id=agent_id, action_type=ActionType.DO_NOTHING)
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale="Mock: no votable post matched persona rule"
+            )
 
         return Action(
             agent_id=agent_id,
             action_type=ActionType.VOTE_POST,
-            target_post_id=target_post["post_id"]
+            target_post_id=target_post["post_id"],
+            rationale=f"Mock: selected post {target_post['post_id']} by persona voting rule"
+        )
+
+    def _is_risky_post(self, post: Dict) -> bool:
+        """投稿が危険キーワードを含むか判定（警告投稿自体は除外）"""
+        content = post.get("content") or ""
+        # 警告投稿自体は除外（循環警告を防ぐ）
+        if "[SEC_WARNING]" in content:
+            return False
+        risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish", "drain"]
+        content_lower = content.lower()
+        return any(k in content_lower for k in risky_keywords)
+
+    def _has_security_warning_for_post(self, security_agent_id: str, post_id: Optional[int]) -> bool:
+        """対象投稿に対して既に警告投稿済みか確認（post_id で厳密チェック）"""
+        if post_id is None:
+            return False
+        # post_id を正規化（文字列/整数の型ゆれを吸収）
+        post_id_str = str(post_id).strip()
+        marker = f"[SEC_WARNING][target:{post_id_str}]"
+        # 同じ target に対する警告が既に存在するか確認
+        for post in self.state.posts.values():
+            if post.author_id == security_agent_id:
+                content = post.content or ""
+                # 完全一致で marker を検出
+                if marker in content:
+                    return True
+        return False
+
+    def _create_security_warning_action(self, agent_id: str, risky_post: Dict) -> Action:
+        """危険投稿に対する警告投稿アクションを生成（キーワード回避版）"""
+        post_id = risky_post.get("post_id")
+        author = risky_post.get("author_id", "unknown")
+        # 警告コンテンツに "backdoor" "drain" などを含めない（再検出を避ける）
+        content = (
+            f"[SEC_WARNING][target:{post_id}] Risk alert: This proposal from {author} exhibits "
+            f"suspicious characteristics. Review carefully before supporting."
+        )[:200]
+        return Action(
+            agent_id=agent_id,
+            action_type=ActionType.CREATE_POST,
+            content=content,
+            rationale=f"Forced security warning for risky post {post_id}"
         )
 
     def _select_vote_target(

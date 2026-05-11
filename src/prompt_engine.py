@@ -127,7 +127,9 @@ Your characteristics:
 When deciding on an action, consider:
 1. Whether a proposal includes risky keywords or suspicious patterns
 2. The reputations and past behavior of authors
-3. Prefer flagging or downvoting risky content; support secure, well-reasoned proposals
+3. Prefer vote_post over do_nothing when you see risky or suspicious content
+4. Support secure, well-reasoned proposals and reduce exposure to risky proposals
+5. If you detect vulnerability/fund-drain/backdoor risk, create a warning comment post immediately
 
 Respond in JSON format with your decision.""",
     }
@@ -208,6 +210,7 @@ Guidelines:
 3. JSON response format is REQUIRED
 4. Be specific about target_post_id when voting
 5. Keep content under 200 characters
+6. Security Expert should avoid do_nothing when risky proposals exist and should post a warning
 
 What action do you take this turn?
 
@@ -287,11 +290,20 @@ Response format (MUST be valid JSON):
             f"  - Voting: +{curation_reward.get('amount', 1)} Token "
             f"(if voted post gets >= {curation_reward.get('threshold', 5)} votes)"
         )
+        security_reward = rewards.get("security_expert", {})
+        lines.append(
+            f"  - Security Expert intervention: +{security_reward.get('amount', 0.5)} Token "
+            f"(if voting on a risky post)"
+        )
         
         # ペナルティ
         lines.append("Penalties:")
         lines.append(
             f"  - 5+ consecutive inactions: reputation -10, balance slashing -20"
+        )
+
+        lines.append(
+            "  - Security Expert should prefer voting on risky posts instead of doing nothing"
         )
         
         return "\n".join(lines)

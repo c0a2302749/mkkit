@@ -24,6 +24,11 @@
         "amount": 1,
         "threshold": 1,
         "description": "投票者へのキュレーション報酬：1票以上を集めた投稿に投票した場合 +1 Token"
+      },
+      "security_expert": {
+        "amount": 0.5,
+        "threshold": 1,
+        "description": "Security Expert が危険投稿に投票した場合の小さな追加報酬"
       }
     },
     "penalties": {
