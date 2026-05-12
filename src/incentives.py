@@ -59,15 +59,15 @@ class IncentiveEngine:
         """
         rewards = {}
 
-        for post in self.state.posts.values():
+        for proposal in self.state.proposals.values():
             # 既に報酬配布済みならスキップ
-            if post.reward_distributed_turn is not None:
+            if proposal.reward_distributed_turn is not None:
                 continue
 
-            vote_count = post.get_vote_count()
+            vote_count = proposal.get_vote_count()
 
             if vote_count >= vote_reward_threshold:
-                author_id = post.author_id
+                author_id = proposal.author_id
                 reward_amount = int(vote_count * reward_per_vote)
 
                 # 報酬付与
@@ -75,14 +75,14 @@ class IncentiveEngine:
                     turn=turn,
                     agent_id=author_id,
                     reward=reward_amount,
-                    reason=f"Reward for post {post.post_id} with {vote_count} votes",
-                    tx_type=TransactionType.REWARD_POST_AUTHOR
+                    reason=f"Reward for proposal {proposal.proposal_id} with {vote_count} votes",
+                    tx_type=TransactionType.REWARD_PROPOSAL_AUTHOR
                 )
 
                 rewards[author_id] = rewards.get(author_id, 0) + reward_amount
                 
                 # 報酬配布済みマークを設定
-                post.reward_distributed_turn = turn
+                proposal.reward_distributed_turn = turn
 
         return rewards
 
@@ -106,26 +106,28 @@ class IncentiveEngine:
         """
         rewards = {}
 
-        for post in self.state.posts.values():
+        for proposal in self.state.proposals.values():
             # 既に報酬配布済みならスキップ
-            if post.reward_distributed_turn is not None:
+            if proposal.reward_distributed_turn is not None:
                 continue
 
-            if post.get_vote_count() >= vote_reward_threshold:
-                # この投稿に投票した全投票者に報酬
-                for voter_id in post.get_voters():
+            if proposal.get_vote_count() >= vote_reward_threshold:
+                # この提案に投票した全投票者に報酬
+                supporters = proposal.get_supporters()
+                opponents = proposal.get_opponents()
+                for voter_id in supporters + opponents:
                     self.ledger.apply_reward(
                         turn=turn,
                         agent_id=voter_id,
                         reward=curation_reward,
-                        reason=f"Curation reward for voting on post {post.post_id}",
-                        tx_type=TransactionType.REWARD_CURATION
+                        reason=f"Curation reward for voting on proposal {proposal.proposal_id}",
+                        tx_type=TransactionType.REWARD_PROPOSAL_SUPPORTER
                     )
 
                     rewards[voter_id] = rewards.get(voter_id, 0) + curation_reward
                 
                 # 報酬配布済みマークを設定（投稿著者報酬と同時にマーク）
-                post.reward_distributed_turn = turn
+                proposal.reward_distributed_turn = turn
 
         return rewards
 

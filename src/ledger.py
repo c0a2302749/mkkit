@@ -288,21 +288,11 @@ class Ledger:
 
     def calculate_gini_coefficient(self) -> float:
         """
-        ジニ係数を計算（0 = 完全平等、1 = 完全不平等）
-        
-        Returns:
-            ジニ係数（0.0-1.0）
+        ジニ係数を計算（ラッパー: StatisticsCalculator を使用）
         """
         balances = list(self.get_balance_distribution().values())
-        if not balances or sum(balances) == 0:
-            return 0.0
-
-        n = len(balances)
-        sorted_balances = sorted(balances)
-        cumsum = sum((i + 1) * b for i, b in enumerate(sorted_balances))
-        
-        gini = (2 * cumsum) / (n * sum(sorted_balances)) - (n + 1) / n
-        return max(0.0, min(1.0, gini))  # 0-1 にクリッピング
+        from src.statistics import StatisticsCalculator
+        return StatisticsCalculator.calculate_gini_coefficient(balances)
 
     def validate_action_cost(self, agent_id: str, cost: int) -> bool:
         """

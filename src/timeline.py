@@ -7,7 +7,8 @@
 
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime
-from src.models import Post, Vote, SimulationState
+from src.models import Post, Vote, Proposal, ProposalVote, DiscussionMessage, SimulationState
+from src.extension_points import run_risk_detectors
 
 
 class TimelineManager:
@@ -60,6 +61,95 @@ class TimelineManager:
 
         return post_id
 
+    def add_proposal(
+        self,
+        author_id: str,
+        title: str,
+        content: str,
+        created_turn: int,
+        metadata: Optional[Dict] = None,
+    ) -> int:
+        """新規提案をタイムラインに追加"""
+        proposal_id = self.state.get_next_proposal_id()
+        proposal = Proposal(
+            proposal_id=proposal_id,
+            author_id=author_id,
+            title=title,
+            content=content,
+            created_turn=created_turn,
+            metadata=metadata or {},
+        )
+
+        risk_results = run_risk_detectors(proposal.to_dict())
+        if risk_results:
+            proposal.metadata["risk_analysis"] = risk_results
+
+        self.state.add_proposal(proposal)
+        return proposal_id
+
+    def add_discussion_message(
+        self,
+        proposal_id: int,
+        speaker_id: str,
+        turn: int,
+        round_index: int,
+        stance: str,
+        content: str,
+        rationale: Optional[str] = None,
+        confidence: Optional[str] = None,
+        influenced_by: Optional[List[Dict]] = None,
+    ) -> int:
+        """議論メッセージを追加"""
+        proposal = self.state.get_proposal(proposal_id)
+        if not proposal:
+            return -1
+
+        message_id = self.state.get_next_message_id()
+        message = DiscussionMessage(
+            message_id=message_id,
+            proposal_id=proposal_id,
+            speaker_id=speaker_id,
+            turn=turn,
+            round_index=round_index,
+            stance=stance,
+            content=content,
+            rationale=rationale,
+            confidence=confidence,
+            influenced_by=influenced_by or [],
+        )
+
+        self.state.add_discussion_message(message)
+        proposal.discussion_message_ids.append(message_id)
+        return message_id
+
+    def add_proposal_vote(
+        self,
+        proposal_id: int,
+        voter_id: str,
+        support: bool = True,
+    ) -> bool:
+        """提案に対する最終投票を記録"""
+        proposal = self.state.get_proposal(proposal_id)
+        if not proposal:
+            return False
+
+        if proposal.has_voted(voter_id):
+            return False
+
+        vote = ProposalVote(
+            voter_id=voter_id,
+            proposal_id=proposal_id,
+            support=support,
+            timestamp=datetime.now(),
+        )
+        proposal.votes.append(vote)
+
+        agent = self.state.get_agent(voter_id)
+        if agent:
+            agent.voted_posts.append(proposal_id)
+
+        return True
+
     def add_vote(
         self,
         post_id: int,
@@ -111,6 +201,20 @@ class TimelineManager:
         posts = self.state.get_recent_posts(n)
         return [post.to_dict() for post in posts]
 
+    def get_recent_proposals(self, n: int) -> List[Dict]:
+        """
+        直近 n 件の提案を取得（エージェント決定用の文脈）
+        """
+        proposals = self.state.get_recent_proposals(n)
+        return [proposal.to_dict() for proposal in proposals]
+
+    def get_recent_discussion_messages(self, proposal_id: Optional[int] = None, n: int = 10) -> List[Dict]:
+        """
+        直近 n 件の議論メッセージを取得
+        """
+        messages = self.state.get_recent_discussion_messages(proposal_id=proposal_id, n=n)
+        return [message.to_dict() for message in messages]
+
     def get_post_votes(self, post_id: int) -> Optional[Dict]:
         """
         特定投稿の投票情報を取得
@@ -131,6 +235,20 @@ class TimelineManager:
             "voters": post.get_voters()
         }
 
+    def get_proposal_votes(self, proposal_id: int) -> Optional[Dict]:
+        proposal = self.state.get_proposal(proposal_id)
+        if not proposal:
+            return None
+
+        return {
+            "proposal_id": proposal_id,
+            "vote_count": proposal.get_vote_count(),
+            "support_count": proposal.get_support_count(),
+            "opposition_count": proposal.get_opposition_count(),
+            "supporters": proposal.get_supporters(),
+            "opponents": proposal.get_opponents(),
+        }
+
     def get_all_posts(self) -> List[Dict]:
         """
         全投稿を取得（時系列順）
@@ -143,6 +261,20 @@ class TimelineManager:
             key=lambda p: p.timestamp
         )
         return [post.to_dict() for post in posts]
+
+    def get_all_proposals(self) -> List[Dict]:
+        proposals = sorted(
+            self.state.proposals.values(),
+            key=lambda proposal: (proposal.created_turn, proposal.proposal_id),
+        )
+        return [proposal.to_dict() for proposal in proposals]
+
+    def get_all_discussion_messages(self) -> List[Dict]:
+        messages = sorted(
+            self.state.discussion_messages,
+            key=lambda message: (message.turn, message.round_index, message.message_id),
+        )
+        return [message.to_dict() for message in messages]
 
     def has_voted(self, post_id: int, voter_id: str) -> bool:
         """
@@ -160,6 +292,12 @@ class TimelineManager:
             return False
         return post.has_voted(voter_id)
 
+    def has_voted_proposal(self, proposal_id: int, voter_id: str) -> bool:
+        proposal = self.state.get_proposal(proposal_id)
+        if not proposal:
+            return False
+        return proposal.has_voted(voter_id)
+
     def get_top_posts_by_votes(self, limit: int = 10) -> List[Dict]:
         """
         投票数の多い投稿を取得
@@ -176,6 +314,14 @@ class TimelineManager:
             reverse=True
         )
         return [post.to_dict() for post in posts[:limit]]
+
+    def get_top_proposals_by_votes(self, limit: int = 10) -> List[Dict]:
+        proposals = sorted(
+            self.state.proposals.values(),
+            key=lambda proposal: proposal.get_vote_count(),
+            reverse=True,
+        )
+        return [proposal.to_dict() for proposal in proposals[:limit]]
 
     def get_recent_posts_by_author(self, author_id: str, limit: int = 5) -> List[Dict]:
         """
@@ -197,15 +343,15 @@ class TimelineManager:
 
     def finalize_votes_for_turn(self) -> Dict[int, int]:
         """
-        ターン末に全投稿の投票を確定
-        キュレーション報酬の計算に用いられる
+        ターン末に全提案の投票を確定
+        最終投票や報酬計算に用いられる
         
         Returns:
-            {post_id: vote_count} の辞書
+            {proposal_id: vote_count} の辞書
         """
         result = {}
-        for post_id, post in self.state.posts.items():
-            result[post_id] = post.get_vote_count()
+        for proposal_id, proposal in self.state.proposals.items():
+            result[proposal_id] = proposal.get_vote_count()
         return result
 
     def get_posts_by_vote_threshold(self, threshold: int) -> List[Dict]:
@@ -232,8 +378,8 @@ class TimelineManager:
             {agent_id: vote_count} の辞書
         """
         vote_count = {}
-        for post in self.state.posts.values():
-            for voter_id in post.get_voters():
+        for proposal in self.state.proposals.values():
+            for voter_id in proposal.get_supporters() + proposal.get_opponents():
                 vote_count[voter_id] = vote_count.get(voter_id, 0) + 1
         return vote_count
 
@@ -258,20 +404,30 @@ class TimelineManager:
             {total_posts, total_votes, avg_votes_per_post, ...} の辞書
         """
         total_posts = len(self.state.posts)
+        total_proposals = len(self.state.proposals)
         total_votes = sum(p.get_vote_count() for p in self.state.posts.values())
+        total_proposal_votes = sum(p.get_vote_count() for p in self.state.proposals.values())
+        total_discussion_messages = len(self.state.discussion_messages)
         avg_votes_per_post = total_votes / total_posts if total_posts > 0 else 0
+        avg_votes_per_proposal = total_proposal_votes / total_proposals if total_proposals > 0 else 0
 
         top_posts = self.get_top_posts_by_votes(3)
+        top_proposals = self.get_top_proposals_by_votes(3)
         posting_dist = self.get_posting_distribution()
         voting_dist = self.get_voting_distribution()
 
         return {
             "total_posts": total_posts,
+            "total_proposals": total_proposals,
             "total_votes": total_votes,
+            "total_proposal_votes": total_proposal_votes,
+            "total_discussion_messages": total_discussion_messages,
             "avg_votes_per_post": round(avg_votes_per_post, 2),
+            "avg_votes_per_proposal": round(avg_votes_per_proposal, 2),
             "unique_posters": len(posting_dist),
             "unique_voters": len(voting_dist),
             "top_posts": top_posts,
+            "top_proposals": top_proposals,
             "vote_concentration": self._calculate_vote_concentration(voting_dist),
         }
 
@@ -289,15 +445,8 @@ class TimelineManager:
             return 0.0
 
         votes = list(voting_dist.values())
-        if not votes or sum(votes) == 0:
-            return 0.0
-
-        n = len(votes)
-        sorted_votes = sorted(votes)
-        cumsum = sum((i + 1) * v for i, v in enumerate(sorted_votes))
-        
-        concentration = (2 * cumsum) / (n * sum(votes)) - (n + 1) / n
-        return max(0.0, min(1.0, concentration))
+        from src.statistics import StatisticsCalculator
+        return StatisticsCalculator.calculate_gini_coefficient(votes)
 
     def clear_posts(self) -> None:
         """

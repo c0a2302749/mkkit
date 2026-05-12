@@ -102,43 +102,21 @@ def save_csv_result(rows: List[Dict[str, Any]], filename: str) -> Path:
     return file_path
 
 
+from src.statistics import StatisticsCalculator
+
+
 def calculate_gini_coefficient(values: List[int]) -> float:
     """
-    ジニ係数を計算
-    
-    Args:
-        values: 値のリスト
-        
-    Returns:
-        ジニ係数（0 = 完全平等、1 = 完全不平等）
+    互換ラッパー: `StatisticsCalculator.calculate_gini_coefficient` を呼ぶ
     """
-    if not values or sum(values) == 0:
-        return 0.0
-
-    n = len(values)
-    sorted_values = sorted(values)
-    cumsum = sum((i + 1) * v for i, v in enumerate(sorted_values))
-    
-    gini = (2 * cumsum) / (n * sum(sorted_values)) - (n + 1) / n
-    return max(0.0, min(1.0, gini))
+    return StatisticsCalculator.calculate_gini_coefficient(values)
 
 
 def calculate_herfindahl_index(distribution: Dict[str, int]) -> float:
     """
-    ハーフィンダール指数を計算（市場集中度）
-    
-    Args:
-        distribution: {entity: count} の辞書
-        
-    Returns:
-        ハーフィンダール指数（0 = 均等、1 = 完全集中）
+    互換ラッパー: `StatisticsCalculator.calculate_herfindahl_index` を呼ぶ
     """
-    total = sum(distribution.values())
-    if total == 0:
-        return 0.0
-
-    hhi = sum((count / total) ** 2 for count in distribution.values())
-    return hhi
+    return StatisticsCalculator.calculate_herfindahl_index(distribution)
 
 
 def format_balance_distribution(balances: Dict[str, int]) -> str:

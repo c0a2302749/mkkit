@@ -7,7 +7,7 @@
 import random
 import asyncio
 import json
-from typing import Dict, Optional, List
+from typing import Any, Dict, Optional, List
 from src.models import Agent, Action, ActionType, PersonaType, SimulationState
 from src.config_loader import ConfigLoader
 from src.llm_provider import LLMProvider, LLMError
@@ -43,7 +43,9 @@ class AgentManager:
     async def decide_action(
         self,
         agent_id: str,
-        recent_posts: List[Dict],
+        phase: str,
+        recent_proposals: List[Dict],
+        recent_discussion_messages: List[Dict],
         agent_balance: int,
         turn: int
     ) -> Optional[Action]:
@@ -53,24 +55,37 @@ class AgentManager:
             return None
 
         if self.use_llm and self.llm_provider:
-            return await self._decide_action_with_llm(agent_id, agent, recent_posts)
+            return await self._decide_action_with_llm(
+                agent_id,
+                agent,
+                phase,
+                recent_proposals,
+                recent_discussion_messages,
+            )
         else:
-            return self._decide_action_mock(agent_id, agent, recent_posts)
+            return self._decide_action_mock(
+                agent_id,
+                agent,
+                phase,
+                recent_proposals,
+                recent_discussion_messages,
+            )
 
     async def _decide_action_with_llm(
         self,
         agent_id: str,
         agent: Agent,
-        recent_posts: List[Dict]
+        phase: str,
+        recent_proposals: List[Dict],
+        recent_discussion_messages: List[Dict]
     ) -> Optional[Action]:
         """LLM を使用してアクションを決定"""
         try:
-            # Security Expert: 危険投稿を見つけた場合は警告投稿を優先
-            if agent.persona == PersonaType.SECURITY_EXPERT:
-                risky_posts = [p for p in recent_posts if self._is_risky_post(p)]
-                if risky_posts:
-                    target = risky_posts[0]
-                    if not self._has_security_warning_for_post(agent_id, target.get("post_id")):
+            if agent.persona == PersonaType.SECURITY_EXPERT and phase in {"discussion", "vote"}:
+                risky_proposals = [p for p in recent_proposals if self._is_risky_proposal(p)]
+                if risky_proposals:
+                    target = risky_proposals[0]
+                    if not self._has_security_warning_for_proposal(agent_id, target.get("proposal_id")):
                         return self._create_security_warning_action(agent_id, target)
 
             system_prompt = PromptEngine.get_system_prompt(agent.persona)
@@ -84,7 +99,9 @@ class AgentManager:
                 current_balance=agent.balance,
                 current_reputation=agent.reputation,
                 consecutive_inaction=agent.consecutive_inaction,
-                recent_posts=recent_posts,
+                phase=phase,
+                recent_proposals=recent_proposals,
+                recent_discussion_messages=recent_discussion_messages,
                 agent_persona=agent.persona,
                 costs=costs,
                 rewards=rewards
@@ -98,71 +115,215 @@ class AgentManager:
 
             response_data = PromptEngine.parse_response(response_text)
             if not response_data:
-                return self._decide_action_mock(agent_id, agent, recent_posts)
+                return self._decide_action_mock(agent_id, agent, phase, recent_proposals, recent_discussion_messages)
 
             action_type_str = response_data.get("action", "do_nothing")
             try:
                 action_type = ActionType[action_type_str.upper()]
             except (KeyError, AttributeError):
-                return self._decide_action_mock(agent_id, agent, recent_posts)
+                return self._decide_action_mock(agent_id, agent, phase, recent_proposals, recent_discussion_messages)
 
-            if action_type == ActionType.CREATE_POST:
-                content = response_data.get("content", f"Post by {agent_id}")[:200]
-                return Action(
-                    agent_id=agent_id,
-                    action_type=ActionType.CREATE_POST,
-                    content=content,
-                    rationale=response_data.get("reasoning", "LLM chose create_post")
-                )
-            elif action_type == ActionType.VOTE_POST:
-                target_post_id = response_data.get("target_post_id")
-                if target_post_id:
-                    return Action(
-                        agent_id=agent_id,
-                        action_type=ActionType.VOTE_POST,
-                        target_post_id=target_post_id,
-                        rationale=response_data.get("reasoning", "LLM chose vote_post")
-                    )
-            return Action(
+            return self._build_action_from_response(
                 agent_id=agent_id,
-                action_type=ActionType.DO_NOTHING,
-                rationale=response_data.get("reasoning", "LLM chose do_nothing")
+                agent=agent,
+                phase=phase,
+                response_data=response_data,
+                fallback_action="LLM chose do_nothing",
             )
 
         except LLMError as e:
             print(f"⚠️  LLM エラー (agent={agent_id}): {e}")
-            return self._decide_action_mock(agent_id, agent, recent_posts)
+            return self._decide_action_mock(agent_id, agent, phase, recent_proposals, recent_discussion_messages)
         except Exception as e:
             print(f"❌ エラー (agent={agent_id}): {e}")
-            return self._decide_action_mock(agent_id, agent, recent_posts)
+            return self._decide_action_mock(agent_id, agent, phase, recent_proposals, recent_discussion_messages)
 
     def _decide_action_mock(
         self,
         agent_id: str,
         agent: Agent,
-        recent_posts: List[Dict]
+        phase: str,
+        recent_proposals: List[Dict],
+        recent_discussion_messages: List[Dict]
     ) -> Optional[Action]:
         """モック実装によるアクション決定"""
-        action_probs = self._get_action_probabilities(agent.persona)
-        action_type = random.choices(
-            list(ActionType),
-            weights=[
-                action_probs.get(ActionType.CREATE_POST.value, 0.33),
-                action_probs.get(ActionType.VOTE_POST.value, 0.33),
-                action_probs.get(ActionType.DO_NOTHING.value, 0.34),
-            ]
-        )[0]
+        if phase == "proposal":
+            return self._mock_proposal_action(agent_id, agent)
+        if phase == "discussion":
+            return self._mock_discussion_action(agent_id, agent, recent_proposals)
+        if phase == "vote":
+            return self._mock_vote_action(agent_id, agent, recent_proposals)
+        return Action(
+            agent_id=agent_id,
+            action_type=ActionType.DO_NOTHING,
+            rationale=f"Mock: agent {agent_id} selected do_nothing by probability"
+        )
 
-        if action_type == ActionType.CREATE_POST:
-            return self._create_post_action(agent_id)
-        elif action_type == ActionType.VOTE_POST:
-            return self._vote_post_action(agent_id, recent_posts)
-        else:
+    def _build_action_from_response(
+        self,
+        agent_id: str,
+        agent: Agent,
+        phase: str,
+        response_data: Dict[str, Any],
+        fallback_action: str,
+    ) -> Action:
+        action_type_str = response_data.get("action", "do_nothing")
+        try:
+            action_type = ActionType[action_type_str.upper()]
+        except (KeyError, AttributeError):
+            action_type = ActionType.DO_NOTHING
+
+        rationale = response_data.get("reasoning", fallback_action)
+        content = response_data.get("content")
+        target_proposal_id = self._normalize_proposal_id(response_data.get("target_proposal_id"))
+        proposal_title = response_data.get("proposal_title")
+        stance = response_data.get("stance")
+        support = response_data.get("support")
+
+        if phase == "proposal" and action_type == ActionType.PROPOSE:
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.PROPOSE,
+                proposal_title=(proposal_title or f"Proposal from {agent_id}")[:80],
+                content=(content or f"Proposal from {agent_id}")[:200],
+                rationale=rationale,
+            )
+
+        if phase == "discussion" and action_type in {ActionType.COMMENT, ActionType.SUPPORT, ActionType.OPPOSE}:
+            return Action(
+                agent_id=agent_id,
+                action_type=action_type,
+                target_proposal_id=target_proposal_id,
+                content=(content or rationale or "")[:200],
+                stance=stance or action_type.value,
+                rationale=rationale,
+            )
+
+        if phase == "vote" and action_type == ActionType.VOTE_PROPOSAL:
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.VOTE_PROPOSAL,
+                target_proposal_id=target_proposal_id,
+                support=bool(support) if support is not None else True,
+                rationale=rationale,
+            )
+
+        return Action(
+            agent_id=agent_id,
+            action_type=ActionType.DO_NOTHING,
+            rationale=rationale,
+        )
+
+    def _normalize_proposal_id(self, value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _mock_proposal_action(self, agent_id: str, agent: Agent) -> Action:
+        action_probs = self._get_action_probabilities(agent.persona)
+        should_force_proposal = not self.state.proposals and agent_id == next(iter(self.state.agents.keys()), agent_id)
+        if should_force_proposal or random.random() <= action_probs.get("create_post", 0.33):
+            title = f"{agent.persona.value} proposal by {agent_id}"
+            content = f"Initial proposal from {agent_id} focused on governance improvement."
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.PROPOSE,
+                proposal_title=title[:80],
+                content=content[:200],
+                rationale=f"Mock: agent {agent_id} selected propose by probability",
+            )
+        return Action(
+            agent_id=agent_id,
+            action_type=ActionType.DO_NOTHING,
+            rationale=f"Mock: agent {agent_id} selected do_nothing by probability",
+        )
+
+    def _mock_discussion_action(self, agent_id: str, agent: Agent, recent_proposals: List[Dict]) -> Action:
+        if not recent_proposals:
             return Action(
                 agent_id=agent_id,
                 action_type=ActionType.DO_NOTHING,
-                rationale=f"Mock: agent {agent_id} selected do_nothing by probability"
+                rationale="Mock: no proposals available",
             )
+
+        target = self._select_proposal_target(agent.persona, recent_proposals, agent_id)
+        if not target:
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale="Mock: no proposal matched persona rule",
+            )
+
+        if agent.persona == PersonaType.SECURITY_EXPERT and self._is_risky_proposal(target):
+            content = f"[SEC_WARNING][target:{target['proposal_id']}] This proposal looks risky. Review carefully."
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.COMMENT,
+                target_proposal_id=target["proposal_id"],
+                content=content,
+                stance="comment",
+                rationale=f"Mock: security warning for proposal {target['proposal_id']}",
+            )
+
+        if agent.persona in {PersonaType.CONFORMIST, PersonaType.AUTHORITY_FOLLOWER, PersonaType.WHALE}:
+            stance = "support"
+            action_type = ActionType.SUPPORT
+        elif agent.persona in {PersonaType.RATIONAL, PersonaType.INFORMATION_SEEKER}:
+            stance = random.choice(["comment", "support", "oppose"])
+            action_type = ActionType[stance.upper()] if stance != "comment" else ActionType.COMMENT
+        else:
+            stance = "comment"
+            action_type = ActionType.COMMENT if random.random() > 0.35 else ActionType.DO_NOTHING
+
+        if action_type == ActionType.DO_NOTHING:
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale=f"Mock: agent {agent_id} selected do_nothing by probability",
+            )
+
+        content = self._build_mock_discussion_content(agent_id, target, stance)
+        return Action(
+            agent_id=agent_id,
+            action_type=action_type,
+            target_proposal_id=target["proposal_id"],
+            content=content,
+            stance=stance,
+            rationale=f"Mock: agent {agent_id} chose {stance} for proposal {target['proposal_id']}",
+        )
+
+    def _mock_vote_action(self, agent_id: str, agent: Agent, recent_proposals: List[Dict]) -> Action:
+        target = self._select_proposal_target(agent.persona, recent_proposals, agent_id)
+        if not target:
+            return Action(
+                agent_id=agent_id,
+                action_type=ActionType.DO_NOTHING,
+                rationale="Mock: no votable proposal matched persona rule",
+            )
+
+        support = True
+        if agent.persona == PersonaType.SECURITY_EXPERT and self._is_risky_proposal(target):
+            support = False
+
+        return Action(
+            agent_id=agent_id,
+            action_type=ActionType.VOTE_PROPOSAL,
+            target_proposal_id=target["proposal_id"],
+            support=support,
+            rationale=f"Mock: selected proposal {target['proposal_id']} by persona voting rule",
+        )
+
+    def _build_mock_discussion_content(self, agent_id: str, proposal: Dict, stance: str) -> str:
+        title = proposal.get("title", "proposal")
+        proposal_id = proposal.get("proposal_id", "?")
+        if stance == "support":
+            return f"I support proposal {proposal_id} ({title}) because it aligns with community goals."
+        if stance == "oppose":
+            return f"I oppose proposal {proposal_id} ({title}) because the tradeoffs look unfavorable."
+        return f"Comment on proposal {proposal_id} ({title}): it needs more scrutiny before final approval."
 
     def _get_action_probabilities(self, persona: PersonaType) -> Dict[str, float]:
         """ペルソナのアクション確率分布を取得"""
@@ -171,132 +332,71 @@ class AgentManager:
             return self._action_probabilities[persona_value]
         return {"create_post": 0.33, "vote_post": 0.33, "do_nothing": 0.34}
 
-    def _create_post_action(self, agent_id: str) -> Action:
-        """投稿作成アクションを生成"""
-        persona = self.state.get_agent(agent_id).persona.value
-        content = f"[Agent {persona}] Contribution from {agent_id}"
-        return Action(
-            agent_id=agent_id,
-            action_type=ActionType.CREATE_POST,
-            content=content,
-            rationale=f"Mock: agent {agent_id} selected create_post by probability"
-        )
-
-    def _vote_post_action(
-        self, agent_id: str, recent_posts: List[Dict]
-    ) -> Optional[Action]:
-        """投票アクションを生成"""
-        if not recent_posts:
-            return Action(
-                agent_id=agent_id,
-                action_type=ActionType.DO_NOTHING,
-                rationale="Mock: no recent posts available"
-            )
-
-        agent = self.state.get_agent(agent_id)
-        target_post = self._select_vote_target(agent.persona, recent_posts, agent_id)
-
-        if not target_post:
-            return Action(
-                agent_id=agent_id,
-                action_type=ActionType.DO_NOTHING,
-                rationale="Mock: no votable post matched persona rule"
-            )
-
-        return Action(
-            agent_id=agent_id,
-            action_type=ActionType.VOTE_POST,
-            target_post_id=target_post["post_id"],
-            rationale=f"Mock: selected post {target_post['post_id']} by persona voting rule"
-        )
-
-    def _is_risky_post(self, post: Dict) -> bool:
-        """投稿が危険キーワードを含むか判定（警告投稿自体は除外）"""
-        content = post.get("content") or ""
-        # 警告投稿自体は除外（循環警告を防ぐ）
-        if "[SEC_WARNING]" in content:
+    def _is_risky_proposal(self, proposal: Dict) -> bool:
+        content = f"{proposal.get('title', '')} {proposal.get('content', '')}".lower()
+        if "[sec_warning]" in content:
             return False
         risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish", "drain"]
-        content_lower = content.lower()
-        return any(k in content_lower for k in risky_keywords)
+        return any(keyword in content for keyword in risky_keywords)
 
-    def _has_security_warning_for_post(self, security_agent_id: str, post_id: Optional[int]) -> bool:
-        """対象投稿に対して既に警告投稿済みか確認（post_id で厳密チェック）"""
-        if post_id is None:
+    def _has_security_warning_for_proposal(self, security_agent_id: str, proposal_id: Optional[int]) -> bool:
+        if proposal_id is None:
             return False
-        # post_id を正規化（文字列/整数の型ゆれを吸収）
-        post_id_str = str(post_id).strip()
-        marker = f"[SEC_WARNING][target:{post_id_str}]"
-        # 同じ target に対する警告が既に存在するか確認
-        for post in self.state.posts.values():
-            if post.author_id == security_agent_id:
-                content = post.content or ""
-                # 完全一致で marker を検出
-                if marker in content:
-                    return True
+        marker = f"[SEC_WARNING][target:{str(proposal_id).strip()}]"
+        for proposal in self.state.proposals.values():
+            if proposal.author_id == security_agent_id and marker in proposal.content:
+                return True
+        for message in self.state.discussion_messages:
+            if message.speaker_id == security_agent_id and marker in (message.content or ""):
+                return True
         return False
 
-    def _create_security_warning_action(self, agent_id: str, risky_post: Dict) -> Action:
-        """危険投稿に対する警告投稿アクションを生成（キーワード回避版）"""
-        post_id = risky_post.get("post_id")
-        author = risky_post.get("author_id", "unknown")
-        # 警告コンテンツに "backdoor" "drain" などを含めない（再検出を避ける）
+    def _create_security_warning_action(self, agent_id: str, risky_proposal: Dict) -> Action:
+        proposal_id = risky_proposal.get("proposal_id")
+        author = risky_proposal.get("author_id", "unknown")
         content = (
-            f"[SEC_WARNING][target:{post_id}] Risk alert: This proposal from {author} exhibits "
-            f"suspicious characteristics. Review carefully before supporting."
+            f"[SEC_WARNING][target:{proposal_id}] Risk alert: This proposal from {author} exhibits suspicious characteristics. Review carefully before supporting."
         )[:200]
         return Action(
             agent_id=agent_id,
-            action_type=ActionType.CREATE_POST,
+            action_type=ActionType.COMMENT,
+            target_proposal_id=proposal_id,
             content=content,
-            rationale=f"Forced security warning for risky post {post_id}"
+            stance="comment",
+            rationale=f"Forced security warning for risky proposal {proposal_id}",
         )
 
-    def _select_vote_target(
-        self, persona: PersonaType, recent_posts: List[Dict], agent_id: str
+    def _select_proposal_target(
+        self, persona: PersonaType, recent_proposals: List[Dict], agent_id: str
     ) -> Optional[Dict]:
-        """ペルソナに応じた投票対象を選択"""
-        if not recent_posts:
+        if not recent_proposals:
             return None
 
-        votable_posts = [p for p in recent_posts if agent_id not in p.get("voters", [])]
-        if not votable_posts:
+        votable_proposals = [proposal for proposal in recent_proposals if agent_id not in proposal.get("supporters", []) and agent_id not in proposal.get("opponents", [])]
+        if not votable_proposals:
             return None
 
         if persona == PersonaType.RATIONAL:
-            return random.choice(votable_posts[:len(votable_posts)//2 + 1])
-        elif persona == PersonaType.AUTHORITY_FOLLOWER:
-            return votable_posts[0] if votable_posts else None
-        elif persona == PersonaType.CONFORMIST:
-            sorted_by_votes = sorted(votable_posts, key=lambda p: p.get("vote_count", 0), reverse=True)
-            return sorted_by_votes[0]
-        elif persona == PersonaType.INFORMATION_SEEKER:
-            return random.choice(votable_posts)
-        elif persona == PersonaType.APATHETIC:
-            return random.choice(votable_posts) if random.random() > 0.5 else None
-
-        elif persona == PersonaType.WHALE:
-            # Whale prefers high-impact targets (popular posts) but may also push influence by voting early.
-            # Choose top post by votes or, with some probability, the most recent to sway trends.
+            return random.choice(votable_proposals[: len(votable_proposals) // 2 + 1])
+        if persona == PersonaType.AUTHORITY_FOLLOWER:
+            return votable_proposals[0]
+        if persona == PersonaType.CONFORMIST:
+            return sorted(votable_proposals, key=lambda p: p.get("support_count", 0), reverse=True)[0]
+        if persona == PersonaType.INFORMATION_SEEKER:
+            return random.choice(votable_proposals)
+        if persona == PersonaType.APATHETIC:
+            return random.choice(votable_proposals) if random.random() > 0.5 else None
+        if persona == PersonaType.WHALE:
             if random.random() < 0.7:
-                sorted_by_votes = sorted(votable_posts, key=lambda p: p.get("vote_count", 0), reverse=True)
-                return sorted_by_votes[0]
-            else:
-                return votable_posts[0]
+                return sorted(votable_proposals, key=lambda p: p.get("support_count", 0), reverse=True)[0]
+            return votable_proposals[0]
+        if persona == PersonaType.SECURITY_EXPERT:
+            for proposal in votable_proposals:
+                if self._is_risky_proposal(proposal):
+                    return proposal
+            return sorted(votable_proposals, key=lambda p: p.get("support_count", 0))[0]
 
-        elif persona == PersonaType.SECURITY_EXPERT:
-            # Security expert prefers to vote against risky/low-quality posts: pick posts with low vote_count
-            # or posts containing keywords that suggest risk. If none, act conservatively.
-            risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish"]
-            for p in votable_posts:
-                content = p.get("content", "").lower()
-                if any(k in content for k in risky_keywords):
-                    return p
-            # otherwise prefer posts with low support to flag or downvote (here we select the min-vote post)
-            sorted_by_votes_asc = sorted(votable_posts, key=lambda p: p.get("vote_count", 0))
-            return sorted_by_votes_asc[0]
-
-        return random.choice(votable_posts)
+        return random.choice(votable_proposals)
 
     def get_persona_description(self, agent_id: str) -> Optional[str]:
         """エージェントのペルソナ説明を取得"""

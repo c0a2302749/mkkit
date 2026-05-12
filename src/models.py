@@ -17,6 +17,11 @@ from enum import Enum
 
 class ActionType(Enum):
     """エージェントが実行可能なアクション"""
+    PROPOSE = "propose"
+    COMMENT = "comment"
+    SUPPORT = "support"
+    OPPOSE = "oppose"
+    VOTE_PROPOSAL = "vote_proposal"
     CREATE_POST = "create_post"
     VOTE_POST = "vote_post"
     DO_NOTHING = "do_nothing"
@@ -129,8 +134,144 @@ class Post:
         }
 
 
+@dataclass
+class ProposalVote:
+    """
+    提案への最終投票記録
+
+    Attributes:
+        voter_id: 投票者のエージェントID
+        proposal_id: 提案ID
+        support: 賛成なら True、反対なら False
+        timestamp: 投票時刻
+    """
+    voter_id: str
+    proposal_id: int
+    support: bool = True
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "voter_id": self.voter_id,
+            "proposal_id": self.proposal_id,
+            "support": self.support,
+            "timestamp": self.timestamp.isoformat(),
+        }
+
+
+@dataclass
+class Proposal:
+    """
+    提案データ
+
+    Attributes:
+        proposal_id: 提案の一意識別子
+        author_id: 提案者のエージェントID
+        title: 提案タイトル
+        content: 提案本文
+        created_turn: 作成ターン
+        votes: 最終投票記録
+        discussion_message_ids: 議論メッセージID
+        status: open / closed
+        reward_distributed_turn: 報酬配布済みターン
+        metadata: 追加メタデータ
+    """
+    proposal_id: int
+    author_id: str
+    title: str
+    content: str
+    created_turn: int
+    votes: List[ProposalVote] = field(default_factory=list)
+    discussion_message_ids: List[int] = field(default_factory=list)
+    status: str = "open"
+    reward_distributed_turn: Optional[int] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def get_support_count(self) -> int:
+        return sum(1 for vote in self.votes if vote.support)
+
+    def get_opposition_count(self) -> int:
+        return sum(1 for vote in self.votes if not vote.support)
+
+    def get_vote_count(self) -> int:
+        return len(self.votes)
+
+    def get_supporters(self) -> List[str]:
+        return [vote.voter_id for vote in self.votes if vote.support]
+
+    def get_opponents(self) -> List[str]:
+        return [vote.voter_id for vote in self.votes if not vote.support]
+
+    def has_voted(self, voter_id: str) -> bool:
+        return any(vote.voter_id == voter_id for vote in self.votes)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "proposal_id": self.proposal_id,
+            "author_id": self.author_id,
+            "title": self.title,
+            "content": self.content,
+            "created_turn": self.created_turn,
+            "status": self.status,
+            "support_count": self.get_support_count(),
+            "opposition_count": self.get_opposition_count(),
+            "vote_count": self.get_vote_count(),
+            "supporters": self.get_supporters(),
+            "opponents": self.get_opponents(),
+            "discussion_message_ids": list(self.discussion_message_ids),
+            "metadata": self.metadata,
+        }
+
+
+@dataclass
+class DiscussionMessage:
+    """
+    提案に対する議論メッセージ
+
+    Attributes:
+        message_id: メッセージID
+        proposal_id: 対象提案ID
+        speaker_id: 発言者ID
+        turn: ターン番号
+        round_index: 議論ラウンド
+        stance: support / oppose / comment
+        content: 発言内容
+        rationale: 発言理由
+        confidence: 発言確信度
+        influenced_by: 影響元メッセージの要約
+    """
+    message_id: int
+    proposal_id: int
+    speaker_id: str
+    turn: int
+    round_index: int
+    stance: str
+    content: str
+    rationale: Optional[str] = None
+    confidence: Optional[str] = None
+    influenced_by: List[Dict[str, Any]] = field(default_factory=list)
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "message_id": self.message_id,
+            "proposal_id": self.proposal_id,
+            "speaker_id": self.speaker_id,
+            "turn": self.turn,
+            "round_index": self.round_index,
+            "stance": self.stance,
+            "content": self.content,
+            "rationale": self.rationale,
+            "confidence": self.confidence,
+            "influenced_by": self.influenced_by,
+            "timestamp": self.timestamp.isoformat(),
+        }
+
+
 class TransactionType(Enum):
     """トランザクションタイプ"""
+    REWARD_PROPOSAL_AUTHOR = "reward_proposal_author"
+    REWARD_PROPOSAL_SUPPORTER = "reward_proposal_supporter"
     COST_CREATE_POST = "cost_create_post"
     COST_VOTE_POST = "cost_vote_post"
     REWARD_POST_AUTHOR = "reward_post_author"
@@ -189,8 +330,12 @@ class SimulationState:
     current_turn: int = 0
     num_turns: int = 50
     agents: Dict[str, Agent] = field(default_factory=dict)
+    proposals: Dict[int, Proposal] = field(default_factory=dict)
     posts: Dict[int, Post] = field(default_factory=dict)
+    discussion_messages: List[DiscussionMessage] = field(default_factory=list)
     transactions: List[Transaction] = field(default_factory=list)
+    last_proposal_id: int = 0
+    last_message_id: int = 0
     last_post_id: int = 0
     config: Dict[str, Any] = field(default_factory=dict)
 
@@ -199,6 +344,16 @@ class SimulationState:
         self.last_post_id += 1
         return self.last_post_id
 
+    def get_next_proposal_id(self) -> int:
+        """次の提案IDを生成"""
+        self.last_proposal_id += 1
+        return self.last_proposal_id
+
+    def get_next_message_id(self) -> int:
+        """次の議論メッセージIDを生成"""
+        self.last_message_id += 1
+        return self.last_message_id
+
     def add_agent(self, agent: Agent) -> None:
         """エージェントを状態に追加"""
         self.agents[agent.agent_id] = agent
@@ -206,6 +361,14 @@ class SimulationState:
     def add_post(self, post: Post) -> None:
         """投稿を状態に追加"""
         self.posts[post.post_id] = post
+
+    def add_proposal(self, proposal: Proposal) -> None:
+        """提案を状態に追加"""
+        self.proposals[proposal.proposal_id] = proposal
+
+    def add_discussion_message(self, message: DiscussionMessage) -> None:
+        """議論メッセージをログに追加"""
+        self.discussion_messages.append(message)
 
     def add_transaction(self, tx: Transaction) -> None:
         """トランザクションをログに記録"""
@@ -219,6 +382,10 @@ class SimulationState:
         """投稿を取得"""
         return self.posts.get(post_id)
 
+    def get_proposal(self, proposal_id: int) -> Optional[Proposal]:
+        """提案を取得"""
+        return self.proposals.get(proposal_id)
+
     def get_recent_posts(self, n: int) -> List[Post]:
         """直近 n 件の投稿を取得（時系列順）"""
         if not self.posts:
@@ -229,6 +396,25 @@ class SimulationState:
             reverse=True
         )
         return sorted_posts[:n]
+
+    def get_recent_proposals(self, n: int) -> List[Proposal]:
+        """直近 n 件の提案を取得（作成順）"""
+        if not self.proposals:
+            return []
+
+        sorted_proposals = sorted(
+            self.proposals.values(),
+            key=lambda proposal: (proposal.created_turn, proposal.proposal_id),
+            reverse=True,
+        )
+        return sorted_proposals[:n]
+
+    def get_recent_discussion_messages(self, proposal_id: Optional[int] = None, n: int = 10) -> List[DiscussionMessage]:
+        """直近 n 件の議論メッセージを取得"""
+        messages = self.discussion_messages
+        if proposal_id is not None:
+            messages = [message for message in messages if message.proposal_id == proposal_id]
+        return sorted(messages, key=lambda message: (message.turn, message.round_index, message.message_id), reverse=True)[:n]
 
     def get_all_balances(self) -> Dict[str, int]:
         """全エージェントの残高を取得"""
@@ -242,14 +428,15 @@ class SimulationState:
         balances = list(self.get_all_balances().values())
         avg_balance = sum(balances) / len(balances) if balances else 0
         
-        # ジニ係数計算（簡易版）
-        sorted_balances = sorted(balances)
-        n = len(sorted_balances)
-        cumsum = sum((i + 1) * b for i, b in enumerate(sorted_balances))
-        gini = (2 * cumsum) / (n * sum(sorted_balances)) - (n + 1) / n if sum(sorted_balances) > 0 else 0
+        # ジニ係数は StatisticsCalculator に委譲
+        from src.statistics import StatisticsCalculator
+        gini = StatisticsCalculator.calculate_gini_coefficient(balances)
 
         total_posts = len(self.posts)
+        total_proposals = len(self.proposals)
         total_votes = sum(p.get_vote_count() for p in self.posts.values())
+        total_proposal_votes = sum(p.get_vote_count() for p in self.proposals.values())
+        total_discussion_messages = len(self.discussion_messages)
         active_agents = sum(1 for agent in self.agents.values() if agent.consecutive_inaction < 5)
 
         return {
@@ -259,7 +446,10 @@ class SimulationState:
             "min_balance": min(balances) if balances else 0,
             "max_balance": max(balances) if balances else 0,
             "total_posts": total_posts,
+            "total_proposals": total_proposals,
             "total_votes": total_votes,
+            "total_proposal_votes": total_proposal_votes,
+            "total_discussion_messages": total_discussion_messages,
             "active_agents": active_agents,
             "inactive_agents": len(self.agents) - active_agents,
         }
@@ -273,14 +463,22 @@ class Action:
     Attributes:
         agent_id: 実行するエージェントID
         action_type: アクションタイプ
-        target_post_id: 対象投稿ID（vote_post時のみ）
-        content: 投稿内容（create_post時のみ）
+        target_post_id: 対象投稿ID（互換用）
+        target_proposal_id: 対象提案ID
+        content: 投稿・提案・コメント本文
+        proposal_title: 提案タイトル
+        stance: support / oppose / comment
+        support: 最終投票や賛否表明の真偽値
         rationale: アクション理由（LLM または モック）
     """
     agent_id: str
     action_type: ActionType
     target_post_id: Optional[int] = None
+    target_proposal_id: Optional[int] = None
     content: Optional[str] = None
+    proposal_title: Optional[str] = None
+    stance: Optional[str] = None
+    support: Optional[bool] = None
     rationale: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -289,7 +487,11 @@ class Action:
             "agent_id": self.agent_id,
             "action_type": self.action_type.value,
             "target_post_id": self.target_post_id,
+            "target_proposal_id": self.target_proposal_id,
             "content": self.content,
+            "proposal_title": self.proposal_title,
+            "stance": self.stance,
+            "support": self.support,
             "rationale": self.rationale,
         }
 
@@ -304,31 +506,40 @@ class BeliefUpdate:
     Attributes:
         turn: ターン番号
         agent_id: エージェントID
+        target_proposal_id: 対象提案ID
         trigger: 信念変化のトリガー（例："Saw SEC_WARNING post 4"）
         prior_action: 前のターンのアクション
         posterior_action: 現在のターンのアクション
         evidence: 判断根拠（rationale から抽出）
         is_changed: 実際に行動が変わったか
         description: 人間が読める説明
+        influenced_by: 影響を与えた発言の候補
+        primary_influencer: 最も影響した発言者
     """
     turn: int
     agent_id: str
+    target_proposal_id: Optional[int]
     trigger: str
     prior_action: Optional[str]  # 前ターンのアクションタイプ（値）
     posterior_action: str  # 現在のアクションタイプ（値）
     evidence: Optional[str]  # 根拠となった情報
     is_changed: bool  # prior_action != posterior_action
     description: str  # 説明テキスト
+    influenced_by: List[Dict[str, Any]] = field(default_factory=list)
+    primary_influencer: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """信念更新をJSON形式に変換"""
         return {
             "turn": self.turn,
             "agent_id": self.agent_id,
+            "target_proposal_id": self.target_proposal_id,
             "trigger": self.trigger,
             "prior_action": self.prior_action,
             "posterior_action": self.posterior_action,
             "evidence": self.evidence,
             "is_changed": self.is_changed,
             "description": self.description,
+            "influenced_by": self.influenced_by,
+            "primary_influencer": self.primary_influencer,
         }

@@ -25,8 +25,8 @@ Your characteristics:
 - You're willing to spend resources on well-reasoned actions
 - Your goal is to optimize the community's welfare while also earning tokens
 
-When deciding on an action, consider:
-1. The current proposals (posts) and their voting status
+    When deciding on an action, consider:
+1. The current proposals and their support/opposition status
 2. Your token balance
 3. Whether you have valuable insights to share
 4. The importance of curation (voting for good ideas)
@@ -42,8 +42,8 @@ Your characteristics:
 - You're influenced by trending topics
 - Your goal is to stay relevant by supporting emerging ideas
 
-When deciding on an action, consider:
-1. The most recent posts (they are most important to you)
+    When deciding on an action, consider:
+1. The most recent proposals and discussion messages (they are most important to you)
 2. Your remaining token budget
 3. Opportunity to vote early on trending proposals
 4. Building influence through voting patterns
@@ -59,8 +59,8 @@ Your characteristics:
 - You value consensus and popular opinion
 - Your goal is to benefit from the majority's success
 
-When deciding on an action, consider:
-1. Which proposals already have the most votes (they're likely good)
+    When deciding on an action, consider:
+1. Which proposals already have the most support (they're likely good)
 2. Your token balance for voting
 3. Safety in following the crowd's preferences
 4. Supporting winning ideas to share rewards
@@ -76,9 +76,9 @@ Your characteristics:
 - You occasionally vote but prefer to contribute
 - Your goal is to introduce new perspectives and gather information
 
-When deciding on an action, consider:
+    When deciding on an action, consider:
 1. What interesting new proposals can you create?
-2. Opportunities to explore different voting mechanisms
+2. Opportunities to contribute to discussion or voting
 3. Your token budget (you spend tokens on creating content)
 4. Building a portfolio of diverse contributions
 
@@ -93,7 +93,7 @@ Your characteristics:
 - You avoid creating content
 - Your goal is to minimize effort while maintaining some presence
 
-When deciding on an action, consider:
+    When deciding on an action, consider:
 1. Is this action worth the effort and tokens?
 2. Can you safely do nothing without losing reputation?
 3. Minimal engagement strategy
@@ -109,8 +109,8 @@ Your characteristics:
 - You are less sensitive to technical risk details and focus on influence
 - Your goal is to maximize influence and protect large holdings
 
-When deciding on an action, consider:
-1. Which proposals have the largest community impact or highest votes
+    When deciding on an action, consider:
+1. Which proposals have the largest community impact or strongest support
 2. Whether voting will shift momentum or secure rewards
 3. Your large token buffer allows more aggressive voting
 
@@ -124,22 +124,25 @@ Your characteristics:
 - You balance curation rewards with risk-mitigation actions
 - Your goal is to improve overall system safety and robustness
 
-When deciding on an action, consider:
-1. Whether a proposal includes risky keywords or suspicious patterns
+    When deciding on an action, consider:
+1. Whether a proposal or comment includes risky keywords or suspicious patterns
 2. The reputations and past behavior of authors
-3. Prefer vote_post over do_nothing when you see risky or suspicious content
+3. Prefer support/opposition/comment over do_nothing when you see risky or suspicious content
 4. Support secure, well-reasoned proposals and reduce exposure to risky proposals
-5. If you detect vulnerability/fund-drain/backdoor risk, create a warning comment post immediately
+5. If you detect vulnerability/fund-drain/backdoor risk, create a warning comment immediately
 
 Respond in JSON format with your decision.""",
     }
 
     JSON_SCHEMA = """{
-  "action": "create_post" | "vote_post" | "do_nothing",
-  "reasoning": "Brief explanation of your decision",
-  "target_post_id": "number (only for vote_post)",
-  "content": "string (only for create_post, max 200 chars)",
-  "confidence": "high" | "medium" | "low"
+    "action": "propose" | "comment" | "support" | "oppose" | "vote_proposal" | "do_nothing",
+    "reasoning": "Brief explanation of your decision",
+    "target_proposal_id": "number (required for comment/support/oppose/vote_proposal)",
+    "proposal_title": "string (only for propose)",
+    "content": "string (proposal body or comment text)",
+    "stance": "support" | "oppose" | "comment",
+    "support": true | false,
+    "confidence": "high" | "medium" | "low"
 }"""
 
     @classmethod
@@ -165,7 +168,9 @@ Respond in JSON format with your decision.""",
         current_balance: int,
         current_reputation: int,
         consecutive_inaction: int,
-        recent_posts: List[Dict],
+        phase: str,
+        recent_proposals: List[Dict],
+        recent_discussion_messages: List[Dict],
         agent_persona: PersonaType,
         costs: Dict[str, int],
         rewards: Dict[str, Any]
@@ -178,7 +183,9 @@ Respond in JSON format with your decision.""",
             current_balance: 現在の残高
             current_reputation: 現在のレピュテーション
             consecutive_inaction: 連続無活動ターン数
-            recent_posts: 直近投稿リスト
+            phase: 現在のフェーズ（proposal/discussion/vote）
+            recent_proposals: 直近提案リスト
+            recent_discussion_messages: 直近議論メッセージ
             agent_persona: エージェントのペルソナ
             costs: アクションコスト
             rewards: 報酬パラメータ
@@ -186,31 +193,44 @@ Respond in JSON format with your decision.""",
         Returns:
             ユーザープロンプト
         """
-        # 直近投稿を見やすくフォーマット
-        posts_text = cls._format_posts(recent_posts)
+        proposals_text = cls._format_proposals(recent_proposals)
+        discussion_text = cls._format_discussion_messages(recent_discussion_messages)
         
         # アクションコスト/報酬の説明
         costs_text = cls._format_incentives(costs, rewards)
+
+        phase_instructions = {
+            "proposal": "You are in the proposal phase. Create one proposal with a title and body, or do nothing.",
+            "discussion": "You are in the discussion phase. Choose whether to comment, support, oppose, or do nothing on a proposal.",
+            "vote": "You are in the final voting phase. Choose one proposal to vote on, with support or opposition, or do nothing.",
+        }.get(phase, "Decide the best action for this phase.")
 
         prompt = f"""Current Status:
 - Agent ID: {agent_id}
 - Balance: {current_balance} Token
 - Reputation: {current_reputation}
 - Consecutive inaction: {consecutive_inaction} turns
+    - Phase: {phase}
+
+    Phase Instructions:
+    {phase_instructions}
 
 Available Actions:
 {costs_text}
 
-Recent Posts in the Community:
-{posts_text}
+    Recent Proposals in the Community:
+    {proposals_text}
+
+    Recent Discussion Messages:
+    {discussion_text}
 
 Guidelines:
 1. Follow your persona's tendencies
 2. Consider your token balance carefully
 3. JSON response format is REQUIRED
-4. Be specific about target_post_id when voting
-5. Keep content under 200 characters
-6. Security Expert should avoid do_nothing when risky proposals exist and should post a warning
+    4. Be specific about target_proposal_id when commenting, supporting, opposing, or voting
+    5. Keep titles under 80 characters and content under 200 characters
+    6. Security Expert should avoid do_nothing when risky proposals exist and should post a warning comment
 
 What action do you take this turn?
 
@@ -220,7 +240,7 @@ Response format (MUST be valid JSON):
         return prompt
 
     @classmethod
-    def _format_posts(cls, recent_posts: List[Dict], limit: int = 5) -> str:
+    def _format_proposals(cls, recent_proposals: List[Dict], limit: int = 5) -> str:
         """
         投稿をテキスト形式にフォーマット
         
@@ -231,20 +251,37 @@ Response format (MUST be valid JSON):
         Returns:
             フォーマットされたテキスト
         """
-        if not recent_posts:
-            return "(No recent posts)"
+        if not recent_proposals:
+            return "(No recent proposals)"
 
-        posts_subset = recent_posts[:limit]
+        posts_subset = recent_proposals[:limit]
         lines = []
-        for post in posts_subset:
-            post_id = post.get("post_id", "?")
-            author = post.get("author_id", "?")
-            content = post.get("content", "")[:50]  # 最初の50文字
-            votes = post.get("vote_count", 0)
-            voters = post.get("voters", [])
+        for proposal in posts_subset:
+            proposal_id = proposal.get("proposal_id", "?")
+            author = proposal.get("author_id", "?")
+            title = proposal.get("title", "")[:40]
+            content = proposal.get("content", "")[:50]
+            support = proposal.get("support_count", 0)
+            oppose = proposal.get("opposition_count", 0)
             
-            line = f"  [{post_id}] {author}: \"{content}...\" ({votes} votes)"
+            line = f"  [{proposal_id}] {author}: {title!r} | \"{content}...\" (support={support}, oppose={oppose})"
             lines.append(line)
+
+        return "\n".join(lines)
+
+    @classmethod
+    def _format_discussion_messages(cls, recent_messages: List[Dict], limit: int = 8) -> str:
+        if not recent_messages:
+            return "(No recent discussion messages)"
+
+        lines = []
+        for message in recent_messages[:limit]:
+            message_id = message.get("message_id", "?")
+            speaker = message.get("speaker_id", "?")
+            proposal_id = message.get("proposal_id", "?")
+            stance = message.get("stance", "comment")
+            content = (message.get("content", "") or "")[:70]
+            lines.append(f"  [{message_id}] proposal={proposal_id} {speaker} ({stance}): {content}...")
 
         return "\n".join(lines)
 
@@ -268,12 +305,11 @@ Response format (MUST be valid JSON):
         
         # コスト
         lines.append("Cost:")
-        lines.append(
-            f"  - create_post: {costs.get('create_post', -5)} Token"
-        )
-        lines.append(
-            f"  - vote_post: {costs.get('vote_post', -1)} Token"
-        )
+        lines.append(f"  - propose: {costs.get('propose', costs.get('create_post', -5))} Token")
+        lines.append(f"  - comment: {costs.get('comment', 0)} Token")
+        lines.append(f"  - support: {costs.get('support', 0)} Token")
+        lines.append(f"  - oppose: {costs.get('oppose', 0)} Token")
+        lines.append(f"  - vote_proposal: {costs.get('vote_proposal', costs.get('vote_post', -1))} Token")
         lines.append(
             f"  - do_nothing: 0 Token (but increases inaction counter)"
         )
@@ -282,7 +318,7 @@ Response format (MUST be valid JSON):
         lines.append("Rewards:")
         post_reward = rewards.get("post_author", {})
         lines.append(
-            f"  - Creating post: +{post_reward.get('per_vote', 0.5)} Token per vote "
+            f"  - Proposal author reward: +{post_reward.get('per_vote', 0.5)} Token per vote "
             f"(if >= {post_reward.get('threshold', 5)} votes)"
         )
         curation_reward = rewards.get("curation", {})

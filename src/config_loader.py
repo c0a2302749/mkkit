@@ -58,6 +58,18 @@ class ConfigLoader:
             シナリオ設定の辞書
         """
         config_path = cls.CONFIG_DIR / "scenarios_config.json"
+        if not config_path.exists():
+            return {
+                "scenarios": [
+                    {
+                        "symbol": "default",
+                        "name": "Default Proposal Scenario",
+                        "enabled": True,
+                        "decision_mode": "llm",
+                        "incentives_override": {},
+                    }
+                ]
+            }
         return cls._load_json(config_path)
 
     @classmethod
