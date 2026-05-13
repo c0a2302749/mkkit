@@ -16,6 +16,7 @@ from src.incentives import IncentiveEngine
 from src.ledger import Ledger
 from src.models import Action, ActionType, BeliefUpdate, PersonaType, SimulationState, TransactionType
 from src.timeline import TimelineManager
+from src.streams import get_event_producer
 
 
 class SimulationEngine:
@@ -173,6 +174,25 @@ class SimulationEngine:
                 primary_influencer=primary_influencer,
             )
             belief_updates.append(belief_update.to_dict())
+
+            # publish belief_update event for downstream detectors / audit
+            try:
+                producer = get_event_producer()
+                event = {
+                    "type": "belief_update",
+                    "turn": belief_update.turn,
+                    "agent_id": belief_update.agent_id,
+                    "target_proposal_id": belief_update.target_proposal_id,
+                    "prior_action": belief_update.prior_action,
+                    "posterior_action": belief_update.posterior_action,
+                    "is_changed": belief_update.is_changed,
+                    "primary_influencer": belief_update.primary_influencer,
+                    "influenced_by": belief_update.influenced_by,
+                    "evidence": belief_update.evidence,
+                }
+                producer.publish("belief_updates", event)
+            except Exception:
+                pass
 
             self.previous_stances[(action.agent_id, target_id)] = posterior_state
 

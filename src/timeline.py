@@ -9,6 +9,7 @@ from typing import List, Dict, Optional, Tuple
 from datetime import datetime
 from src.models import Post, Vote, Proposal, ProposalVote, DiscussionMessage, SimulationState
 from src.extension_points import run_risk_detectors
+from src.streams import get_event_producer
 
 
 class TimelineManager:
@@ -85,6 +86,22 @@ class TimelineManager:
             proposal.metadata["risk_analysis"] = risk_results
 
         self.state.add_proposal(proposal)
+        # publish proposal_created event (non-blocking)
+        try:
+            producer = get_event_producer()
+            event = {
+                "type": "proposal_created",
+                "proposal_id": proposal_id,
+                "author_id": author_id,
+                "title": title,
+                "content": content,
+                "created_turn": created_turn,
+                "timestamp": proposal.created_turn,
+                "metadata": proposal.metadata,
+            }
+            producer.publish("proposals", event)
+        except Exception:
+            pass
         return proposal_id
 
     def add_discussion_message(
@@ -120,6 +137,25 @@ class TimelineManager:
 
         self.state.add_discussion_message(message)
         proposal.discussion_message_ids.append(message_id)
+        # publish discussion_message event
+        try:
+            producer = get_event_producer()
+            event = {
+                "type": "discussion_message",
+                "message_id": message_id,
+                "proposal_id": proposal_id,
+                "speaker_id": speaker_id,
+                "turn": turn,
+                "round_index": round_index,
+                "stance": stance,
+                "content": content,
+                "rationale": rationale,
+                "confidence": confidence,
+                "timestamp": message.timestamp.isoformat(),
+            }
+            producer.publish("discussion_messages", event)
+        except Exception:
+            pass
         return message_id
 
     def add_proposal_vote(
@@ -147,6 +183,20 @@ class TimelineManager:
         agent = self.state.get_agent(voter_id)
         if agent:
             agent.voted_posts.append(proposal_id)
+
+        # publish proposal vote event
+        try:
+            producer = get_event_producer()
+            event = {
+                "type": "proposal_vote",
+                "proposal_id": proposal_id,
+                "voter_id": voter_id,
+                "support": support,
+                "timestamp": vote.timestamp.isoformat(),
+            }
+            producer.publish("votes", event)
+        except Exception:
+            pass
 
         return True
 
@@ -185,6 +235,19 @@ class TimelineManager:
         agent = self.state.get_agent(voter_id)
         if agent:
             agent.voted_posts.append(post_id)
+
+        # publish post vote event
+        try:
+            producer = get_event_producer()
+            event = {
+                "type": "post_vote",
+                "post_id": post_id,
+                "voter_id": voter_id,
+                "timestamp": vote.timestamp.isoformat(),
+            }
+            producer.publish("votes", event)
+        except Exception:
+            pass
 
         return True
 
