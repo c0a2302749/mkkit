@@ -19,6 +19,7 @@ from src.utils import (
 )
 from src.config_loader import ConfigLoader
 from src.io_manager import IOManager
+from src.streams import set_event_producer, CLIStreamingProducer
 
 
 
@@ -185,6 +186,10 @@ class SimulationRunner:
         # LLM 初期化
         await self._initialize_llm_provider()
         print()
+
+        # CLI でのライブストリーミング出力を有効化
+        if getattr(self.args, "stream", False):
+            set_event_producer(CLIStreamingProducer())
 
         # 登録シナリオを順番に実行
         ab_comparison_rows = []

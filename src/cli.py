@@ -62,6 +62,11 @@ class CLIArgumentParser:
             help="詳細ログを出力"
         )
         parser.add_argument(
+            "--stream",
+            action="store_true",
+            help="議論メッセージを実行中にCLIでライブ表示する"
+        )
+        parser.add_argument(
             "--seed",
             type=int,
             default=None,
