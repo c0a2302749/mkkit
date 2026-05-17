@@ -5,7 +5,7 @@
 デバッグ・監査用です。
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from pathlib import Path
 import csv
 from src.utils import ensure_logs_dir
@@ -20,22 +20,21 @@ class DetailedTransactionLogger:
     def save_transaction_log(
         transactions: List[Dict],
         filename: str = "detailed_transactions.csv"
-    ) -> Path:
+    ) -> Optional[Path]:
         """
         トランザクションログを CSV に保存
-        
+
         Args:
             transactions: トランザクション辞書のリスト
-            filename: 出力ファイル名
-            
+            filename: 出力ファイル名（logs/ からの相対パス）
+
         Returns:
-            保存されたファイルのパス
+            保存されたファイルのパス、または None
         """
         if not transactions:
             return None
 
-        logs_dir = ensure_logs_dir()
-        file_path = logs_dir / filename
+        file_path = Path("logs") / filename
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
         fieldnames = [

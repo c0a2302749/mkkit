@@ -2,25 +2,34 @@
 シミュレーションエンジンモジュール
 
 提案 -> 議論 -> 最終投票 のライフサイクルをオーケストレートします。
+意見動学モデル（R_i, O_i更新）とソーシャルネットワーク、ガバナンス層を含む。
 """
 
 import asyncio
+import logging
+import math
+import uuid
 import re
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger("mkkit_simulation")
 
 from src.action_validator import ActionValidator
 from src.agent_manager import AgentManager
 from src.config_loader import ConfigLoader
 from src.incentives import IncentiveEngine
 from src.ledger import Ledger
-from src.models import Action, ActionType, BeliefUpdate, PersonaType, SimulationState, TransactionType
+from src.models import Action, ActionType, BeliefUpdate, PersonaType, OpinionState, SimulationState, TransactionType
 from src.timeline import TimelineManager
 from src.streams import get_event_producer
+from src.social_graph import SocialGraph
+from src.opinion_dynamics import OpinionDynamicsEngine
+from src.governance import GovernanceLayer, RISKY_KEYWORDS
 
 
 class SimulationEngine:
-    """シミュレーションエンジン"""
+    """シミュレーションエンジン - 意見動学 + ソーシャルグラフ + ガバナンス統合"""
 
     def __init__(self):
         self.state = SimulationState()
@@ -29,9 +38,20 @@ class SimulationEngine:
         self.agent_manager = AgentManager(self.state)
         self.action_validator = ActionValidator(self.state, self.timeline)
         self.incentive_engine = IncentiveEngine(self.state, self.ledger, self.timeline)
-        self._risky_keywords = ["exploit", "vulnerability", "backdoor", "hack", "phish", "drain"]
+        self._risky_keywords = RISKY_KEYWORDS
         self.previous_actions: Dict[str, ActionType] = {}
         self.previous_stances: Dict[Tuple[str, int], str] = {}
+
+        self.social_graph: Optional[SocialGraph] = None
+        self.opinion_dynamics: Optional[OpinionDynamicsEngine] = None
+        self.governance: Optional[GovernanceLayer] = None
+        self._opinion_state_log: List[Dict] = []
+        self._system_risk_score: float = 0.0
+        self._llm_semaphore = asyncio.Semaphore(
+            self.state.config.get("simulation", {})
+            .get("parameters", {})
+            .get("llm_concurrency", 5)
+        )
 
     def _is_risky_text(self, text: Optional[str]) -> bool:
         if not text:
@@ -65,6 +85,9 @@ class SimulationEngine:
         random_seed: Optional[int] = None,
         scenario_config: Optional[Dict] = None,
     ) -> None:
+        if random_seed is None:
+            sim_params = ConfigLoader.load_simulation_config().get("parameters", {})
+            random_seed = sim_params.get("random_seed")
         if random_seed is not None:
             self.agent_manager.reset_seed(random_seed)
 
@@ -79,9 +102,40 @@ class SimulationEngine:
             "scenario": scenario_config or {},
         }
 
-        self.agent_manager.load_agents_from_config(limit=num_agents)
-        agent_defs = ConfigLoader.get_agents_list(limit=num_agents)
+        agitator_ratio = (scenario_config or {}).get("agitator_ratio", 0.0)
+        random_seed_for_agents = random_seed or 42
+        self.agent_manager.load_agents_from_config(limit=num_agents, agitator_ratio=agitator_ratio, seed=random_seed_for_agents)
+        agent_defs = ConfigLoader.get_agents_list(limit=num_agents, agitator_ratio=agitator_ratio, seed=random_seed_for_agents)
         self.ledger.initialize_agents(agent_defs, initial_balance, initial_reputation)
+
+        # ソーシャルネットワーク初期化
+        topology = (scenario_config or {}).get("network_topology", "small_world")
+        network_params = (scenario_config or {}).get("network_params", {})
+        agent_ids = list(self.state.agents.keys())
+        self.social_graph = SocialGraph.generate(topology, agent_ids, network_params)
+
+        # ソーシャルグラフを AgentManager と TimelineManager に設定
+        self.agent_manager.social_graph = self.social_graph
+        self.timeline.social_graph = self.social_graph
+
+        # 意見動学エンジン
+        self.opinion_dynamics = OpinionDynamicsEngine()
+
+        # ガバナンス層
+        governance_enabled = (scenario_config or {}).get("governance_enabled", True)
+        params = self.state.config.get("simulation", {}).get("parameters", {})
+        self.governance = GovernanceLayer(
+            enabled=governance_enabled,
+            risk_threshold_caution=params.get("risk_threshold_caution", 0.3),
+            risk_threshold_warning=params.get("risk_threshold_warning", 0.6),
+        )
+
+        # エージェントにソーシャルグラフの接続情報を反映
+        for aid in agent_ids:
+            agent = self.state.get_agent(aid)
+            if agent:
+                agent.followees = self.social_graph.get_followees(aid)
+                agent.followers = self.social_graph.get_followers(aid)
 
         if scenario_config:
             for seed_proposal in scenario_config.get("initial_seed_proposals", []):
@@ -106,17 +160,28 @@ class SimulationEngine:
         recent_discussion_messages: List[Dict],
         turn_num: int,
     ) -> List[Action]:
-        tasks = [
-            self.agent_manager.decide_action(
-                agent_id=agent.agent_id,
-                phase=phase,
-                recent_proposals=recent_proposals,
-                recent_discussion_messages=recent_discussion_messages,
-                agent_balance=agent.balance,
-                turn=turn_num,
-            )
-            for agent in all_agents
-        ]
+        system_warning = ""
+        if self.governance:
+            system_warning = self.governance.build_system_warning(self._system_risk_score)
+
+        tasks = []
+        for agent in all_agents:
+            filtered_proposals = self.timeline.get_recent_proposals(n=5, agent_id=agent.agent_id)
+            filtered_messages = self.timeline.get_recent_discussion_messages(n=10, agent_id=agent.agent_id)
+
+            async def _decide_with_semaphore(agent=agent, fp=filtered_proposals, fm=filtered_messages):
+                async with self._llm_semaphore:
+                    return await self.agent_manager.decide_action(
+                        agent_id=agent.agent_id,
+                        phase=phase,
+                        recent_proposals=fp,
+                        recent_discussion_messages=fm,
+                        agent_balance=agent.balance,
+                        turn=turn_num,
+                        system_warning=system_warning,
+                    )
+
+            tasks.append(_decide_with_semaphore())
         return [action for action in await asyncio.gather(*tasks) if action]
 
     def _track_belief_updates(
@@ -180,6 +245,7 @@ class SimulationEngine:
                 producer = get_event_producer()
                 event = {
                     "type": "belief_update",
+                    "event_id": str(uuid.uuid4()),
                     "turn": belief_update.turn,
                     "agent_id": belief_update.agent_id,
                     "target_proposal_id": belief_update.target_proposal_id,
@@ -188,11 +254,12 @@ class SimulationEngine:
                     "is_changed": belief_update.is_changed,
                     "primary_influencer": belief_update.primary_influencer,
                     "influenced_by": belief_update.influenced_by,
+                    "confidence": "medium",
                     "evidence": belief_update.evidence,
                 }
                 producer.publish("belief_updates", event)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Event publish failed (belief_updates): %s", e)
 
             self.previous_stances[(action.agent_id, target_id)] = posterior_state
 
@@ -332,12 +399,14 @@ class SimulationEngine:
         support_actions = 0
         oppose_actions = 0
         comment_actions = 0
-        security_active_actions = 0
-        security_risky_actions = 0
         whale_votes_recorded = 0
 
-        all_agents = list(self.state.agents.values())
-        security_total_agents = sum(1 for agent in all_agents if agent.persona == PersonaType.SECURITY_EXPERT)
+        security_reward_enabled = (
+            self.state.config
+            .get("simulation", {})
+            .get("parameters", {})
+            .get("security_intervention_reward", False)
+        )
 
         for action in valid_actions:
             agent = self.state.get_agent(action.agent_id)
@@ -359,8 +428,6 @@ class SimulationEngine:
                 proposals_created += 1
                 if self._is_risky_text(action.content or ""):
                     risky_proposals_created += 1
-                if agent and agent.persona == PersonaType.SECURITY_EXPERT:
-                    security_active_actions += 1
                 self.ledger.reset_inaction_counter(action.agent_id)
                 continue
 
@@ -394,10 +461,6 @@ class SimulationEngine:
                 proposal = self.state.get_proposal(action.target_proposal_id)
                 if proposal and self._is_risky_proposal(proposal.to_dict()):
                     risky_discussion_messages += 1
-                    if agent and agent.persona == PersonaType.SECURITY_EXPERT:
-                        security_risky_actions += 1
-                if agent and agent.persona == PersonaType.SECURITY_EXPERT:
-                    security_active_actions += 1
                 self.ledger.reset_inaction_counter(action.agent_id)
                 continue
 
@@ -418,7 +481,7 @@ class SimulationEngine:
                 proposal = self.state.get_proposal(action.target_proposal_id)
                 if proposal and self._is_risky_proposal(proposal.to_dict()):
                     risky_proposal_votes += 1
-                    if agent and agent.persona == PersonaType.SECURITY_EXPERT:
+                    if security_reward_enabled and agent and agent.persona == PersonaType.SECURITY_EXPERT:
                         self.ledger.apply_reward(
                             turn=turn_num,
                             agent_id=action.agent_id,
@@ -426,10 +489,6 @@ class SimulationEngine:
                             reason=f"Security Expert intervention reward for risky proposal {action.target_proposal_id}",
                             tx_type=TransactionType.REWARD_SECURITY_INTERVENTION,
                         )
-                if agent and agent.persona == PersonaType.SECURITY_EXPERT:
-                    security_active_actions += 1
-                    if proposal and self._is_risky_proposal(proposal.to_dict()):
-                        security_risky_actions += 1
                 if agent and agent.persona == PersonaType.WHALE:
                     whale_votes_recorded += 1
                 self.ledger.reset_inaction_counter(action.agent_id)
@@ -450,17 +509,118 @@ class SimulationEngine:
             "support_actions": support_actions,
             "oppose_actions": oppose_actions,
             "comment_actions": comment_actions,
-            "security_active_actions": security_active_actions,
-            "security_total_agents": security_total_agents,
-            "security_risky_actions": security_risky_actions,
             "whale_votes_recorded": whale_votes_recorded,
         }
 
+    def _store_action_emotions(self, actions: List[Action]) -> None:
+        """アクションから anxiety/conformity をエージェントに保存"""
+        for action in actions:
+            agent = self.state.get_agent(action.agent_id)
+            if agent is None:
+                continue
+            if action.anxiety is not None:
+                agent.last_anxiety = max(0.0, min(1.0, action.anxiety))
+            if action.conformity is not None:
+                agent.last_conformity = max(0.0, min(1.0, action.conformity))
+
+    def _update_opinions(self, turn_num: int) -> List[Dict]:
+        """
+        意見動学モデルに基づき全エージェントの R_i(t), O_i(t) を更新。
+        ガバナンス層の W (system_risk_score) を数式に組み込んでから、
+        エージェントの意思決定フェーズに進む。
+        """
+        if self.opinion_dynamics is None or self.social_graph is None:
+            return []
+
+        all_agents = self.state.agents
+        proposal_ids = list(self.state.proposals.keys())
+        if not proposal_ids:
+            return []
+
+        updated_states = []
+        for agent in all_agents.values():
+            new_states = OpinionDynamicsEngine.update_agent_for_turn(
+                agent=agent,
+                proposal_ids=proposal_ids,
+                social_graph=self.social_graph,
+                agents=all_agents,
+                system_risk_score=self._system_risk_score,
+                turn=turn_num,
+            )
+            updated_states.extend(new_states)
+
+        log_entries = [s.to_dict() for s in updated_states]
+        self._opinion_state_log.extend(log_entries)
+        return log_entries
+
+    def _update_social_network(self, valid_actions: List[Action]) -> Dict:
+        """
+        アクション中の follow_actions をソーシャルグラフに反映。
+        意見類似度に基づく自動フォロー/アンフォローも実行。
+        """
+        if self.social_graph is None:
+            return {"follows": 0, "unfollows": 0}
+
+        action_dicts = [a.to_dict() for a in valid_actions if a.follow_actions]
+        result = self.social_graph.process_follow_actions(action_dicts)
+
+        all_opinions: Dict[str, Dict[int, float]] = {}
+        for aid, agent in self.state.agents.items():
+            all_opinions[aid] = {
+                pid: state.opinion
+                for pid, state in agent.opinions.items()
+            }
+
+        all_follow_actions: List[Dict] = []
+        for aid in self.state.agents:
+            agent_actions = self.social_graph.compute_follow_actions_by_similarity(
+                agent_id=aid,
+                opinions=all_opinions.get(aid, {}),
+                all_agent_opinions=all_opinions,
+            )
+            if agent_actions:
+                all_follow_actions.append({
+                    "agent_id": aid,
+                    "follow_actions": agent_actions,
+                })
+
+        if all_follow_actions:
+            auto_result = self.social_graph.process_follow_actions(all_follow_actions)
+            result["follows"] += auto_result["follows"]
+            result["unfollows"] += auto_result["unfollows"]
+
+        for agent in self.state.agents.values():
+            if agent.followees != self.social_graph.get_followees(agent.agent_id):
+                agent.followees = self.social_graph.get_followees(agent.agent_id)
+            if agent.followers != self.social_graph.get_followers(agent.agent_id):
+                agent.followers = self.social_graph.get_followers(agent.agent_id)
+
+        return result
+
     async def run_turn(self) -> Dict:
+        """
+        1ターンのシミュレーションを実行。
+
+        論文の3層アーキテクチャに従った順序:
+        1. [ガバナンス層] 前ターンのSNSデータから W を算出（ターン1はスキップ）
+        2. [エージェント層]   W を R_i(t) と O_i(t+1) に反映（意見更新）
+        3. [エージェント層]   更新された意見 + システム警告に基づき意思決定
+        4. [SNS層]          アクションを適用し新しいSNS状態を生成
+        """
         turn_num = self.state.current_turn + 1
         self.state.current_turn = turn_num
         phase = self._phase_for_turn(turn_num)
 
+        # Step 1: Governance — compute W from previous turn's SNS data
+        if turn_num > 1 and self.governance:
+            self._system_risk_score = self.governance.compute_system_risk_score(
+                self.state, self.social_graph
+            )
+
+        # Step 2: Opinion dynamics — inject W into R_i(t), O_i(t+1)
+        opinion_updates = self._update_opinions(turn_num)
+
+        # Step 3: Agent decisions — with updated opinions + system warning
         recent_proposals = self.timeline.get_recent_proposals(n=5)
         recent_discussion_messages = self.timeline.get_recent_discussion_messages(n=10)
         all_agents = list(self.state.agents.values())
@@ -472,13 +632,34 @@ class SimulationEngine:
             turn_num=turn_num,
         )
 
+        self._store_action_emotions(actions)
+
         validation = self._validate_actions(actions, turn_num, phase)
         valid_actions = validation["valid_actions"]
         invalid_actions = validation["invalid_actions"]
         action_rationales = validation["action_rationales"]
 
+        # Enrich action_rationales with O_i(t) and R_i(t) for correlation analysis
+        for record in action_rationales:
+            pid = record.get("target_proposal_id")
+            agent_id = record.get("agent_id", "")
+            opinion_state = None
+            if pid and agent_id in self.state.agents:
+                opinion_state = self.state.agents[agent_id].opinions.get(pid)
+            record["opinion"] = round(opinion_state.opinion, 4) if opinion_state else None
+            record["risk_perception"] = round(opinion_state.risk_perception, 4) if opinion_state else None
+
+        # Step 4: Apply actions → new SNS state
         belief_updates = self._track_belief_updates(valid_actions, recent_discussion_messages, turn_num)
         counters = self._apply_actions(valid_actions, turn_num, phase)
+
+        # Turn 1: compute initial risk after first proposals are created
+        if turn_num == 1 and self.governance:
+            self._system_risk_score = self.governance.compute_system_risk_score(
+                self.state, self.social_graph
+            )
+
+        network_updates = self._update_social_network(valid_actions)
 
         incentive_summary = {}
         if phase == "vote" or turn_num == self.state.num_turns:
@@ -513,9 +694,6 @@ class SimulationEngine:
         support_actions = counters.get("support_actions", 0)
         oppose_actions = counters.get("oppose_actions", 0)
         comment_actions = counters.get("comment_actions", 0)
-        security_active_actions = counters.get("security_active_actions", 0)
-        security_total_agents = counters.get("security_total_agents", 0)
-        security_risky_actions = counters.get("security_risky_actions", 0)
         whale_votes_recorded = counters.get("whale_votes_recorded", 0)
 
         turn_summary = {
@@ -534,11 +712,6 @@ class SimulationEngine:
             "risky_vote_share": round(risky_proposal_votes / proposal_votes_recorded, 4) if proposal_votes_recorded > 0 else 0.0,
             "risky_proposals_created": risky_proposals_created,
             "risky_discussion_messages": risky_discussion_messages,
-            "security_active_actions": security_active_actions,
-            "security_total_agents": security_total_agents,
-            "security_participation_rate": round(security_active_actions / security_total_agents, 4) if security_total_agents > 0 else 0.0,
-            "security_risky_votes": security_risky_actions,
-            "security_risky_actions": security_risky_actions,
             "support_actions": support_actions,
             "oppose_actions": oppose_actions,
             "comment_actions": comment_actions,
@@ -548,6 +721,11 @@ class SimulationEngine:
             "belief_updates": belief_updates,
             "statistics": statistics,
             "incentive_summary": incentive_summary,
+            "opinion_updates": opinion_updates,
+            "network_updates": network_updates,
+            "system_risk_score": self._system_risk_score,
+            "num_opinions_tracked": sum(1 for a in all_agents if a.opinions),
+            "network_density": round(self.social_graph.density, 4) if self.social_graph else 0.0,
         }
         return turn_summary
 
@@ -582,6 +760,22 @@ class SimulationEngine:
         gini = self.ledger.calculate_gini_coefficient()
         timeline_summary = self.timeline.get_timeline_summary()
 
+        avg_opinion = 0.0
+        avg_risk = 0.0
+        avg_anxiety = 0.0
+        avg_conformity = 0.0
+        opinion_count = 0
+        for agent in self.state.agents.values():
+            avg_anxiety += agent.last_anxiety
+            avg_conformity += agent.last_conformity
+            avg_risk += agent.global_risk
+            opinion_count += 1
+        n = max(1, opinion_count)
+
+        hub_agents = []
+        if self.social_graph:
+            hub_agents = self.social_graph.get_hub_agents(top_n=3)
+
         return {
             "final_turn": self.state.current_turn,
             "total_agents": len(self.state.agents),
@@ -592,6 +786,16 @@ class SimulationEngine:
             "total_transactions": len(self.state.transactions),
             "total_proposals": len(self.state.proposals),
             "total_discussion_messages": len(self.state.discussion_messages),
+            "opinion_dynamics_summary": {
+                "avg_risk_perception": round(avg_risk / n, 4),
+                "avg_anxiety": round(avg_anxiety / n, 4),
+                "avg_conformity": round(avg_conformity / n, 4),
+                "total_opinion_states_logged": len(self._opinion_state_log),
+                "opinion_state_log": self._opinion_state_log,
+            },
+            "social_network_summary": self.social_graph.to_dict() if self.social_graph else {},
+            "governance_summary": self.governance.get_summary() if self.governance else {},
+            "hub_agents": hub_agents,
         }
 
     def export_transaction_log(self) -> List[Dict]:
@@ -605,3 +809,9 @@ class SimulationEngine:
 
     def export_discussion_log(self) -> List[Dict]:
         return self.timeline.get_all_discussion_messages()
+
+    def export_opinion_state_log(self) -> List[Dict]:
+        return list(self._opinion_state_log)
+
+    def export_social_graph(self) -> Dict:
+        return self.social_graph.to_dict() if self.social_graph else {}

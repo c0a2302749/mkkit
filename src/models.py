@@ -10,9 +10,10 @@ Web3 シミュレーション基盤のデータモデル
 """
 
 from dataclasses import dataclass, field, asdict
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Set
 from datetime import datetime
 from enum import Enum
+import math
 
 
 class ActionType(Enum):
@@ -36,6 +37,99 @@ class PersonaType(Enum):
     APATHETIC = "E"  # 無関心型
     WHALE = "W"  # クジラ（大口保有者）
     SECURITY_EXPERT = "S"  # セキュリティ専門家
+    AGITATOR = "X"  # 扇動者
+
+
+@dataclass
+class OpinionParams:
+    """
+    エージェント固有の意見動学パラメータ（ペルソナ定義の一部）
+    
+    Attributes:
+        alpha: 社会的影響の受けやすさ（同調性）
+        beta: リスク回避傾向
+        gamma: 信念抵抗（初期意見への固執）
+        lambda_: リスク情報受容度（0=過去維持, 1=即時反映）
+        w_sys: システム警告の重み
+        w_sns: SNS情報の重み
+        b: 警戒心バイアス
+        default_anxiety: Mock時のデフォルト不安度
+        default_conformity: Mock時のデフォルト同調度
+    """
+    alpha: float = 0.3
+    beta: float = 0.2
+    gamma: float = 0.1
+    lambda_: float = 0.5
+    w_sys: float = 0.4
+    w_sns: float = 0.4
+    b: float = 0.1
+    default_anxiety: float = 0.3
+    default_conformity: float = 0.3
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class OpinionState:
+    """
+    ある時点のエージェントの意見・リスク状態（特定提案に関する）
+
+    Attributes:
+        turn: ターン番号
+        agent_id: エージェントID
+        proposal_id: 対象提案ID
+        opinion: O_i(t): 意見スコア [0, 1]
+        risk_perception: R_i(t): リスク認識 [0, 1]
+        initial_opinion: O_i(0): 初期スタンス
+        anxiety: 不安度（LLM出力 or デフォルト）
+        conformity: 同調度（LLM出力 or デフォルト）
+        effective_alpha: anxiety/conformity反映後の実効α
+        effective_beta: anxiety/conformity反映後の実効β
+    """
+    turn: int
+    agent_id: str
+    proposal_id: int
+    opinion: float = 0.5
+    risk_perception: float = 0.0
+    initial_opinion: float = 0.5
+    anxiety: float = 0.0
+    conformity: float = 0.0
+    effective_alpha: Optional[float] = None
+    effective_beta: Optional[float] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        d = asdict(self)
+        d["effective_alpha"] = round(self.effective_alpha, 4) if self.effective_alpha is not None else None
+        d["effective_beta"] = round(self.effective_beta, 4) if self.effective_beta is not None else None
+        d["opinion"] = round(self.opinion, 4)
+        d["risk_perception"] = round(self.risk_perception, 4)
+        d["initial_opinion"] = round(self.initial_opinion, 4)
+        d["anxiety"] = round(self.anxiety, 4)
+        d["conformity"] = round(self.conformity, 4)
+        return d
+
+
+@dataclass
+class FollowAction:
+    """フォロー/アンフォローアクション"""
+    action: str  # "follow" or "unfollow"
+    target_id: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"action": self.action, "target_id": self.target_id}
+
+
+PERSONA_DEFAULT_PARAMS = {
+    PersonaType.RATIONAL: OpinionParams(alpha=0.3, beta=0.2, gamma=0.15, lambda_=0.5, w_sys=0.4, w_sns=0.4, b=0.1, default_anxiety=0.3, default_conformity=0.3),
+    PersonaType.AUTHORITY_FOLLOWER: OpinionParams(alpha=0.6, beta=0.15, gamma=0.05, lambda_=0.7, w_sys=0.2, w_sns=0.6, b=0.05, default_anxiety=0.4, default_conformity=0.7),
+    PersonaType.CONFORMIST: OpinionParams(alpha=0.7, beta=0.1, gamma=0.05, lambda_=0.6, w_sys=0.1, w_sns=0.7, b=0.05, default_anxiety=0.5, default_conformity=0.8),
+    PersonaType.INFORMATION_SEEKER: OpinionParams(alpha=0.2, beta=0.15, gamma=0.1, lambda_=0.4, w_sys=0.3, w_sns=0.3, b=0.05, default_anxiety=0.2, default_conformity=0.2),
+    PersonaType.APATHETIC: OpinionParams(alpha=0.05, beta=0.05, gamma=0.3, lambda_=0.2, w_sys=0.1, w_sns=0.05, b=0.0, default_anxiety=0.1, default_conformity=0.1),
+    PersonaType.WHALE: OpinionParams(alpha=0.2, beta=0.05, gamma=0.2, lambda_=0.3, w_sys=0.1, w_sns=0.3, b=0.0, default_anxiety=0.1, default_conformity=0.4),
+    PersonaType.SECURITY_EXPERT: OpinionParams(alpha=0.1, beta=0.5, gamma=0.2, lambda_=0.8, w_sys=0.6, w_sns=0.2, b=0.3, default_anxiety=0.7, default_conformity=0.2),
+    PersonaType.AGITATOR: OpinionParams(alpha=0.6, beta=0.05, gamma=0.05, lambda_=0.7, w_sys=0.05, w_sns=0.6, b=0.0, default_anxiety=0.1, default_conformity=0.1),
+}
 
 
 @dataclass
@@ -52,6 +146,13 @@ class Agent:
         created_posts: 作成した投稿ID のリスト
         voted_posts: 投票した投稿ID のリスト
         created_at: エージェント作成時刻
+        opinion_params: 意見動学パラメータ
+        opinions: 提案別意見状態 {proposal_id: OpinionState}
+        global_risk: R_i(t) グローバルリスク認識
+        last_anxiety: 最終ターンの不安度
+        last_conformity: 最終ターンの同調度
+        followees: フォロー中のエージェントID集合
+        followers: フォロワーのエージェントID集合
     """
     agent_id: str
     persona: PersonaType
@@ -61,6 +162,13 @@ class Agent:
     created_posts: List[int] = field(default_factory=list)
     voted_posts: List[int] = field(default_factory=list)
     created_at: datetime = field(default_factory=datetime.now)
+    opinion_params: OpinionParams = field(default_factory=lambda: OpinionParams())
+    opinions: Dict[int, OpinionState] = field(default_factory=dict)
+    global_risk: float = 0.0
+    last_anxiety: float = 0.0
+    last_conformity: float = 0.0
+    followees: Set[str] = field(default_factory=set)
+    followers: Set[str] = field(default_factory=set)
 
     def to_dict(self) -> Dict[str, Any]:
         """エージェント状態を辞書に変換"""
@@ -72,6 +180,13 @@ class Agent:
             "consecutive_inaction": self.consecutive_inaction,
             "created_posts_count": len(self.created_posts),
             "voted_posts_count": len(self.voted_posts),
+            "global_risk": round(self.global_risk, 4),
+            "last_anxiety": round(self.last_anxiety, 4),
+            "last_conformity": round(self.last_conformity, 4),
+            "followees_count": len(self.followees),
+            "followers_count": len(self.followers),
+            "opinion_params": self.opinion_params.to_dict(),
+            "num_opinions_tracked": len(self.opinions),
         }
 
 
@@ -470,6 +585,9 @@ class Action:
         stance: support / oppose / comment
         support: 最終投票や賛否表明の真偽値
         rationale: アクション理由（LLM または モック）
+        anxiety: LLM出力の不安度（0.0〜1.0）
+        conformity: LLM出力の同調度（0.0〜1.0）
+        follow_actions: フォロー/アンフォローアクションリスト
     """
     agent_id: str
     action_type: ActionType
@@ -480,6 +598,9 @@ class Action:
     stance: Optional[str] = None
     support: Optional[bool] = None
     rationale: Optional[str] = None
+    anxiety: Optional[float] = None
+    conformity: Optional[float] = None
+    follow_actions: List[FollowAction] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """アクションを辞書に変換"""
@@ -493,6 +614,9 @@ class Action:
             "stance": self.stance,
             "support": self.support,
             "rationale": self.rationale,
+            "anxiety": self.anxiety,
+            "conformity": self.conformity,
+            "follow_actions": [f.to_dict() for f in self.follow_actions] if self.follow_actions else [],
         }
 
 

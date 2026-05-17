@@ -118,6 +118,20 @@ risk_flags (topic: `risk_flags`) — Flink 等の検知結果
 
 ## 5. Monitoring Agent I/F
 
+### 5.1 内部 GovernanceLayer による一次スキャン
+
+シミュレーション内部では `src/governance.py` の `GovernanceLayer` が以下の一次スクリーニングを実行する。
+
+- 危険キーワード（`exploit`, `vulnerability`, `backdoor`, `hack`, `phish`, `drain`, `pump`, `dump`）の提案・議論メッセージからの検出
+- 発言集中度の測定（最もアクティブなエージェントの発言割合）
+- ハブエージェントの支配度測定
+- 上記を統合したシステムリスクスコア $W$ の合成
+- $W$ に基づくシステム警告文（[SYSTEM] / [SYSTEM WARNING]）の生成と全エージェントへの注入
+
+一次スキャンで検出された高リスクイベントは `risk_flags` トピック経由で外部 Flink に流すことも可能（将来拡張）。
+
+### 5.2 外部 Flink による高度検知
+
 - Flink 等は Kafka トピックを購読し、検知結果を `risk_flags` トピックと Redis (`mkkit:latest:risk_flags`) に書き込む。
 - Redis には最新 N 件をリストで保存し、UI は 2s ごとにポーリングして表示する。
 - ネットワーク可視化は `discussion_messages` と `belief_updates` を主入力とし、必要に応じて `proposals` と `risk_flags` を補助入力として使う。

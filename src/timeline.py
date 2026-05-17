@@ -5,11 +5,16 @@
 これはブロックチェーンのトランザクションログに相当し、不変性を保持します。
 """
 
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Set
 from datetime import datetime
+import logging
+import uuid
 from src.models import Post, Vote, Proposal, ProposalVote, DiscussionMessage, SimulationState
 from src.extension_points import run_risk_detectors
 from src.streams import get_event_producer
+
+
+logger = logging.getLogger("mkkit_simulation")
 
 
 class TimelineManager:
@@ -20,16 +25,19 @@ class TimelineManager:
     - 投稿の追加・管理
     - 投票の記録・集計
     - エージェント決定用の文脈（直近投稿）提供
+    - ソーシャルネットワークに基づく情報フィルタリング
     """
 
-    def __init__(self, state: SimulationState):
+    def __init__(self, state: SimulationState, social_graph=None):
         """
         TimelineManager の初期化
         
         Args:
             state: SimulationState インスタンス
+            social_graph: SocialGraph インスタンス（オプション）
         """
         self.state = state
+        self.social_graph = social_graph
 
     def add_post(
         self,
@@ -91,6 +99,7 @@ class TimelineManager:
             producer = get_event_producer()
             event = {
                 "type": "proposal_created",
+                "event_id": str(uuid.uuid4()),
                 "proposal_id": proposal_id,
                 "author_id": author_id,
                 "title": title,
@@ -100,8 +109,8 @@ class TimelineManager:
                 "metadata": proposal.metadata,
             }
             producer.publish("proposals", event)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.exception("Event publish failed (proposals): %s", e)
         return proposal_id
 
     def add_discussion_message(
@@ -142,6 +151,7 @@ class TimelineManager:
             producer = get_event_producer()
             event = {
                 "type": "discussion_message",
+                "event_id": str(uuid.uuid4()),
                 "message_id": message_id,
                 "proposal_id": proposal_id,
                 "speaker_id": speaker_id,
@@ -154,8 +164,8 @@ class TimelineManager:
                 "timestamp": message.timestamp.isoformat(),
             }
             producer.publish("discussion_messages", event)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.exception("Event publish failed (discussion_messages): %s", e)
         return message_id
 
     def add_proposal_vote(
@@ -189,14 +199,15 @@ class TimelineManager:
             producer = get_event_producer()
             event = {
                 "type": "proposal_vote",
+                "event_id": str(uuid.uuid4()),
                 "proposal_id": proposal_id,
                 "voter_id": voter_id,
                 "support": support,
                 "timestamp": vote.timestamp.isoformat(),
             }
             producer.publish("votes", event)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.exception("Event publish failed (add_proposal_vote): %s", e)
 
         return True
 
@@ -241,13 +252,14 @@ class TimelineManager:
             producer = get_event_producer()
             event = {
                 "type": "post_vote",
+                "event_id": str(uuid.uuid4()),
                 "post_id": post_id,
                 "voter_id": voter_id,
                 "timestamp": vote.timestamp.isoformat(),
             }
             producer.publish("votes", event)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.exception("Event publish failed (add_vote): %s", e)
 
         return True
 
@@ -264,19 +276,41 @@ class TimelineManager:
         posts = self.state.get_recent_posts(n)
         return [post.to_dict() for post in posts]
 
-    def get_recent_proposals(self, n: int) -> List[Dict]:
+    def _get_reachable_authors(self, agent_id: Optional[str]) -> Optional[Set[str]]:
         """
-        直近 n 件の提案を取得（エージェント決定用の文脈）
+        agent_id から到達可能な著者集合を取得。
+        agent_id=None または social_graph未設定の場合は None（全員表示）。
+        """
+        if agent_id is None or self.social_graph is None:
+            return None
+        followees = self.social_graph.get_followees(agent_id)
+        if not followees:
+            return None
+        return followees | {agent_id}
+
+    def get_recent_proposals(self, n: int, agent_id: Optional[str] = None) -> List[Dict]:
+        """
+        直近 n 件の提案を取得（エージェント決定用の文脈）。
+        agent_id が指定され、social_graph が設定されている場合、
+        フォロー中のエージェントの提案のみを返す。
         """
         proposals = self.state.get_recent_proposals(n)
-        return [proposal.to_dict() for proposal in proposals]
+        reachable = self._get_reachable_authors(agent_id)
+        if reachable is not None:
+            proposals = [p for p in proposals if p.author_id in reachable]
+        return [p.to_dict() for p in proposals]
 
-    def get_recent_discussion_messages(self, proposal_id: Optional[int] = None, n: int = 10) -> List[Dict]:
+    def get_recent_discussion_messages(self, proposal_id: Optional[int] = None, n: int = 10, agent_id: Optional[str] = None) -> List[Dict]:
         """
-        直近 n 件の議論メッセージを取得
+        直近 n 件の議論メッセージを取得。
+        agent_id が指定され、social_graph が設定されている場合、
+        フォロー中のエージェントの発言のみを返す。
         """
         messages = self.state.get_recent_discussion_messages(proposal_id=proposal_id, n=n)
-        return [message.to_dict() for message in messages]
+        reachable = self._get_reachable_authors(agent_id)
+        if reachable is not None:
+            messages = [m for m in messages if m.speaker_id in reachable]
+        return [m.to_dict() for m in messages]
 
     def get_post_votes(self, post_id: int) -> Optional[Dict]:
         """

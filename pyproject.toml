@@ -10,4 +10,5 @@ dependencies = [
 	"python-dotenv>=1.0.0",
 	"pandas>=3.0.2",
 	"matplotlib>=3.10.9",
+	"networkx>=3.0",
 ]

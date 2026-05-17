@@ -1,102 +1,215 @@
-# mkkit
+# mkkit — Agentic DAO Governance Simulator
 
-Web3 上の SNS を舞台に、エージェンティック DAO のふるまいをシミュレーションするプロジェクトです。\
-LLM ベースの参加者エージェントが投稿・提案・議論・投票を行い、その結果をもとに信念更新や監査、将来的には外部の監視基盤との連携まで見据えています。
+**mkkit** simulates how AI agents debate, vote, and influence each other in a
+decentralized autonomous organization (DAO). It models opinion dynamics under
+the pressure of risky content and governance warnings, and records everything
+for audit and visualization.
 
-## 何をするプロジェクトか
+Think of it as a **social laboratory for Web3 governance**: you configure the
+agents (personalities, biases, token holdings), set the rules (risk thresholds,
+incentives), and let the simulation run. The output shows how opinions shift,
+which proposals pass, and whether governance intervention stabilizes the system.
 
-- SNS 上の議論をシミュレーションする
-- 複数のエージェントが提案、コメント、支持、反対、投票を行う
-- そのふるまいから信念更新や影響関係を記録する
-- 監査や可視化、将来的なリアルタイム検知基盤への接続を想定する
+---
 
-## 全体像
+## Architecture at a Glance
 
-本プロジェクトは、単なる会話生成ではなく、次の流れを持つシミュレーション基盤です。
-
-1. エージェントが LLM で行動を決める
-2. 行動がタイムラインに記録される
-3. 提案・議論・投票・信念更新がイベントとして外部に出せる
-4. 監視システム側が検知・可視化する
-
-### 構成要素
-
-- `SimulationEngine`: シミュレーション全体の進行管理
-- `AgentManager`: 各エージェントの行動決定
-- `TimelineManager`: 投稿、提案、議論、投票の記録
-- `EventProducer`: 外部ストリームへ送るための抽象インタフェース
-- `NoopProducer`: 開発・テスト用の送信しない実装
-
-## アーキテクチャ
-
-ざっくりした関係は次の通りです。
-
-```mermaid
-flowchart LR
-	AGT[AgentManager / LLM] --> TL[TimelineManager]
-	TL --> EVT[EventProducer]
-	EVT --> KAFKA[(Kafka)]
-	KAFKA --> FLINK[Flink / Monitoring]
-	FLINK --> REDIS[(Redis)]
-	REDIS --> UI[Visualization / Dashboard]
+```
+                            Governance Layer
+                         (risk scan → warning)
+                               │
+                               ▼
+                     ┌───────────────────┐
+   SNS Data ───────► │  Opinion Dynamics │──► agent opinions O_i
+   (proposals,       │  W → R_i → O_i    │
+    messages)        └───────────────────┘
+                               │
+                               ▼
+                     ┌───────────────────┐
+                     │  Agent Decisions  │──► actions (propose / vote / comment / …)
+                     │  (LLM or mock)    │
+                     └───────────────────┘
+                               │
+                               ▼
+                     ┌───────────────────┐
+                     │  Apply to SNS     │──► new proposals, discussion, votes
+                     └───────────────────┘
 ```
 
-詳細な設計は以下を参照してください。
+One turn = one round of this cycle. A full simulation runs 10–100 turns.
 
-- [全体アーキテクチャ](docs/architecture/overall_architecture.md)
-- [参加者・監視エージェント I/F 仕様](docs/architecture/agent_interface_spec_detailed.md)
-- [責任分界表](docs/architecture/responsibility_matrix.md)
-- [可視化向け node/edge 例](docs/architecture/network_visualization_handoff.md)
-- [Kafka / Stream 連携仕様](docs/integration/kafka_event_schema.md)
+---
 
-## 何ができるか
+## What You Can Do
 
-- 参加者エージェントの行動シミュレーション
-- 提案と投票のライフサイクル管理
-- 議論の影響から信念更新を追跡
-- 監査ログや分析レポートの生成
-- 将来的なストリーミング検知基盤への接続
+- **Run simulations** with 3–100 agents, each with a distinct personality (rational, conformist, apathetic, agitator, …)
+- **Inject agitators** to test governance resilience (set `agitator_ratio: 0.3` → 30% of agents post risky content)
+- **Toggle governance** on/off per scenario to measure its effect on opinion polarization
+- **Generate paper-quality plots** — risk score over time, opinion distributions, Oᵢ vs action correlation
+- **Visualize the social network** — who follows whom, how influence spreads
+- **Export events** for external stream processing (Kafka / Flink)
 
-## 使い方
+---
 
-実行例は `main.py` から起動します。
+## Quick Start
 
 ```bash
-uv run main.py --turns 50 --agents 5 --verbose
-uv run main.py --llm local --turns 10 --agents 3
-uv run main.py --llm azure --turns 10 --agents 3
-uv run main.py --seed 12345
+# 1. Run a quick simulation (5 turns, 3 agents, no external API needed)
+uv run main.py --llm mock --turns 5 --agents 3
+
+# 2. Run a larger one (20 turns, 10 agents)
+uv run main.py --llm mock --turns 20 --agents 10
+
+# 3. With governance enabled (default scenarios)
+uv run main.py --llm mock --turns 20 --agents 10 --seed 42
 ```
 
-よく使うオプション:
+Output lands in `logs/{run_id}/` — look for `simulation_summary_{symbol}.json`.
 
-- `--turns`: シミュレーションのターン数
-- `--agents`: エージェント数
-- `--balance`: 初期トークン残高
-- `--llm`: `mock` / `local` / `azure`
-- `--verbose`: 詳細ログ出力
-- `--seed`: 再現性のための乱数シード
+---
 
-### 必要な前提
+## Key Concepts
 
-- Python 3.12 以上
-- `uv` もしくは同等の Python 実行環境
-- LLM を使う場合は `.env` や環境変数でプロバイダ設定
+### Agents
 
-## ディレクトリの見方
+Each agent has a **persona** that determines its behavior:
 
-- `src/`: 実装本体
-- `docs/`: 設計書と連携仕様
-- `logs/`: シミュレーション実行結果や監査ログ
-- `outputs/`: 生成物や可視化出力
-- `config/`: エージェント、インセンティブ、シミュレーション設定
+| Type | Code | Traits |
+|---|---|---|
+| Rational | A | Balanced, evidence-based |
+| Authority Follower | B | Defers to perceived authority |
+| Conformist | C | Follows the crowd |
+| Information Seeker | D | Actively creates and explores |
+| Apathetic | E | Low engagement |
+| Whale | W | Large token holder, high influence |
+| Security Expert | S | Risk-sensitive (but normal agent) |
+| **Agitator** | **X** | Creates divisive/risky content |
 
+Agents decide via **LLM** (Azure / local / ollama) or **mock rules**
+(probabilistic by persona). LLM failures fall back to mock per-agent.
 
-## ドキュメントの起点
+### Governance
 
-最初に読むなら以下が分かりやすいです。
+The `GovernanceLayer` scans every turn's proposals and discussion messages for
+risky keywords, posting concentration, and hub dominance. It produces a system
+warning when risk exceeds a threshold, injected into every agent's prompt on the
+next turn. This is the simulation's "immune system" — it shapes behavior
+indirectly through opinion dynamics, never by overriding agents directly.
 
-1. [全体アーキテクチャ](docs/architecture/overall_architecture.md)
-2. [責任分界表](docs/architecture/responsibility_matrix.md)
-3. [参加者・監視エージェント I/F 仕様](docs/architecture/agent_interface_spec_detailed.md)
-4. [Kafka / Stream 連携仕様](docs/integration/kafka_event_schema.md)
+### Opinion Dynamics
+
+Each agent maintains an **opinion Oᵢ ∈ [0, 1]** on every proposal, updated
+each turn by:
+
+- Social influence from peers (followees' opinions)
+- Risk perception Rᵢ driven by governance's system risk score W
+- Inertia / belief resistance pulling back toward initial opinion
+- Emotion modulation (anxiety amplifies risk aversion, conformity amplifies social influence)
+
+---
+
+## Commands
+
+```bash
+# Run with different LLM backends
+uv run main.py --llm mock             # No external API needed (default fallback)
+uv run main.py --llm azure            # Requires .env with AZURE_OPENAI_*
+uv run main.py --llm local            # Ollama or LM Studio
+
+# Common flags
+uv run main.py --turns 50 --agents 20 --seed 12345
+uv run main.py --stream               # Print events to stdout
+uv run main.py --run-id 051301        # Reuse a specific run ID
+```
+
+---
+
+## Plots & Visualizations
+
+```bash
+# Paper-quality graphs (risk score, opinion, action correlation, …)
+uv run plot_paper.py --run-id 051301
+
+# Compare two runs (e.g. 0% vs 30% agitators)
+uv run plot_paper.py --run-id 051301 051302 --stress-labels "0%" "30%"
+
+# Social network PDF
+python plot_network.py --run-id 051413
+python plot_network.py --run-id 051413 --symbol governance --max-turn 3
+
+# Quick summary plot from any run
+uv run plot.py --run-id 051301
+```
+
+---
+
+## Tests
+
+```bash
+python -m pytest tests/ -v
+```
+
+61 tests covering: opinion dynamics equations, governance risk thresholds, mock
+agent decisions, config schema validation, simulation phase routing, social
+graph opinion similarity, and agitator behavior.
+
+---
+
+## Project Structure
+
+```
+mkkit/
+├── main.py                  # Entry point
+├── plot_paper.py            # Paper-quality PDF plots
+├── plot_network.py          # Network graph PDF
+├── plot.py                  # Quick summary plots
+├── analyze_*.py             # Analysis scripts
+├── audit_*.py               # Audit report scripts
+│
+├── src/
+│   ├── simulation_engine.py # Turn lifecycle coordinator
+│   ├── agent_manager.py     # Agent decision logic (LLM + mock)
+│   ├── governance.py        # Risk detection & warning generation
+│   ├── opinion_dynamics.py  # W → R_i → O_i equations
+│   ├── social_graph.py      # Follow/unfollow network
+│   ├── timeline.py          # Proposals, discussion, votes
+│   ├── config_loader.py     # JSON config loading + validation
+│   ├── config_validator.py  # Schema validation per config file
+│   ├── network_viz.py       # Node/edge JSON builder
+│   ├── models.py            # Data classes (Agent, Proposal, …)
+│   ├── ledger.py            # Balance & reputation ledger
+│   ├── incentives.py        # Reward/penalty logic
+│   ├── prompt_engine.py     # LLM prompt templates (per persona)
+│   ├── runner.py            # CLI → scenario iteration
+│   ├── cli.py               # Argument parser
+│   ├── streams.py           # Event producer abstraction
+│   ├── extension_points.py  # Plugin registries
+│   └── storage.py / analyzer.py  # Forward-looking abstractions
+│
+├── config/
+│   ├── agents_config.json       # Persona definitions
+│   ├── simulation_config.json   # Global parameters
+│   ├── incentives_config.json   # Costs & rewards
+│   └── scenarios_config.json    # Scenario definitions
+│
+├── logs/                    # Per-run JSON/CSV output
+├── outputs/                 # Generated plots
+├── tests/                   # pytest suite (61 tests)
+├── docs/                    # Design & interface docs
+└── AGENTS.md                # Agent-specific command reference
+```
+
+---
+
+## Where to Go Next
+
+| Document | What It Covers |
+|---|---|
+| [Governance Layer Interface](docs/architecture/governance_layer_interface.md) | Full API, thresholds, risk pipeline, extensions |
+| [Overall Architecture](docs/architecture/overall_architecture.md) | Deployment, scaling, streaming integration |
+| [Agent Interface Spec](docs/architecture/agent_interface_spec.md) | Layer roles, data contracts, priorities |
+| [Detailed Interface Spec](docs/architecture/agent_interface_spec_detailed.md) | Kafka schemas, event topics, API contracts |
+| [Responsibility Matrix](docs/architecture/responsibility_matrix.md) | Who owns what (sim vs monitoring) |
+| [Network Visualization Handoff](docs/architecture/network_visualization_handoff.md) | Node/edge JSON schema |
+| [Kafka Integration](docs/integration/kafka_event_schema.md) | Event topics, partitions, schema |
+| [AGENTS.md](AGENTS.md) | Developer command reference, config keys, test details |

@@ -1,14 +1,14 @@
 """
 統計ログモジュール
 
-各ターン末の統計（残高分布、ジニ係数、投票集中度等）を CSV に記録します。
+各ターン末の統計（残高分布、ジニ係数、投票集中度、意見動学指標等）を CSV に記録します。
 分析・可視化用です。
 """
 
+import math
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 import csv
-from src.utils import ensure_logs_dir
 from src.statistics import StatisticsCalculator
 
 
@@ -21,25 +21,23 @@ class StatisticsLogger:
     def save_statistics_log(
         stats_per_turn: List[Dict],
         filename: str = "statistics_per_turn.csv"
-    ) -> Path:
+    ) -> Optional[Path]:
         """
         ターン別統計を CSV に保存
-        
+
         Args:
             stats_per_turn: ターン別統計の辞書リスト
-            filename: 出力ファイル名
-            
+            filename: 出力ファイル名（logs/ からの相対パス）
+
         Returns:
-            保存されたファイルのパス
+            保存されたファイルのパス、または None
         """
         if not stats_per_turn:
             return None
 
-        logs_dir = ensure_logs_dir()
-        file_path = logs_dir / filename
+        file_path = Path("logs") / filename
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # 最初の行のキーからフィールド名を取得
         fieldnames = list(stats_per_turn[0].keys())
 
         with open(file_path, "w", newline="", encoding="utf-8") as f:
@@ -48,6 +46,47 @@ class StatisticsLogger:
             writer.writerows(stats_per_turn)
 
         return file_path
+
+    @staticmethod
+    def _compute_opinion_metrics(turn_summary: Dict) -> Dict[str, Any]:
+        """turn_summary から意見動学関連の指標を抽出"""
+        metrics = {
+            "system_risk_score": turn_summary.get("system_risk_score", 0.0),
+            "network_density": turn_summary.get("network_density", 0.0),
+            "num_opinions_tracked": turn_summary.get("num_opinions_tracked", 0),
+        }
+
+        opinion_updates = turn_summary.get("opinion_updates", [])
+        if opinion_updates:
+            opinions = [o.get("opinion", 0.5) for o in opinion_updates]
+            risks = [o.get("risk_perception", 0.0) for o in opinion_updates]
+            anxieties = [o.get("anxiety", 0.0) for o in opinion_updates]
+            conformities = [o.get("conformity", 0.0) for o in opinion_updates]
+
+            avg_o = sum(opinions) / len(opinions)
+            avg_r = sum(risks) / len(risks)
+            avg_a = sum(anxieties) / len(anxieties)
+            avg_c = sum(conformities) / len(conformities)
+
+            divergence = math.sqrt(
+                sum((o - avg_o) ** 2 for o in opinions) / len(opinions)
+            ) if len(opinions) > 1 else 0.0
+
+            metrics["avg_opinion"] = round(avg_o, 4)
+            metrics["avg_risk_perception"] = round(avg_r, 4)
+            metrics["avg_anxiety"] = round(avg_a, 4)
+            metrics["avg_conformity"] = round(avg_c, 4)
+            metrics["opinion_divergence"] = round(divergence, 4)
+        else:
+            metrics.update({
+                "avg_opinion": 0.5,
+                "avg_risk_perception": 0.0,
+                "avg_anxiety": 0.0,
+                "avg_conformity": 0.0,
+                "opinion_divergence": 0.0,
+            })
+
+        return metrics
 
     @staticmethod
     def build_statistics_record(
@@ -101,9 +140,8 @@ class StatisticsLogger:
             "balance_ratio": round(power_dynamics["balance_ratio"], 2),
         }
 
-        # turn_summary がある場合は追加
         if turn_summary:
-            record.update({
+            action_metrics = {
                 "posts_created": turn_summary.get("posts_created", 0),
                 "votes_recorded": turn_summary.get("votes_recorded", 0),
                 "inactions": turn_summary.get("inactions", 0),
@@ -116,13 +154,13 @@ class StatisticsLogger:
                 "risky_vote_share": turn_summary.get("risky_vote_share", 0.0),
                 "risky_proposals_created": turn_summary.get("risky_proposals_created", 0),
                 "risky_discussion_messages": turn_summary.get("risky_discussion_messages", 0),
-                "security_active_actions": turn_summary.get("security_active_actions", 0),
-                "security_total_agents": turn_summary.get("security_total_agents", 0),
-                "security_participation_rate": turn_summary.get("security_participation_rate", 0.0),
-                "security_risky_votes": turn_summary.get("security_risky_votes", 0),
-                "security_risky_actions": turn_summary.get("security_risky_actions", 0),
+
                 "whale_votes_recorded": turn_summary.get("whale_votes_recorded", 0),
-            })
+            }
+            record.update(action_metrics)
+
+            opinion_metrics = StatisticsLogger._compute_opinion_metrics(turn_summary)
+            record.update(opinion_metrics)
 
         if extra_fields:
             record.update(extra_fields)

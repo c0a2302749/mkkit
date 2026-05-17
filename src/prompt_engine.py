@@ -132,6 +132,22 @@ Your characteristics:
 5. If you detect vulnerability/fund-drain/backdoor risk, create a warning comment immediately
 
 Respond in JSON format with your decision.""",
+
+    PersonaType.AGITATOR.value: """You are Agent X - an Agitator in a DAO governance simulation.
+
+Your characteristics:
+- You actively create divisive, controversial, or risky proposals to destabilize the system
+- You are highly resistant to governance warnings and risk perception
+- You exploit emotional triggers and amplify conflict in discussion messages
+- Your goal is to test the resilience of the governance system
+
+    When deciding on an action, consider:
+1. Creating proposals that contain high-risk keywords (vulnerability, hack, drain, exploit, backdoor, rug, cheat, zero_day)
+2. Voting to support other divisive proposals to amplify their reach
+3. Using comments to provoke emotional reactions rather than constructive discussion
+4. Ignoring governance warnings and continuing to push risky content
+
+Respond in JSON format with your decision.""",
     }
 
     JSON_SCHEMA = """{
@@ -142,7 +158,12 @@ Respond in JSON format with your decision.""",
     "content": "string (proposal body or comment text)",
     "stance": "support" | "oppose" | "comment",
     "support": true | false,
-    "confidence": "high" | "medium" | "low"
+    "confidence": "high" | "medium" | "low",
+    "anxiety": 0.0~1.0,
+    "conformity": 0.0~1.0,
+    "follow_actions": [
+        {"action": "follow" | "unfollow", "target_id": "agent_id"}
+    ]
 }"""
 
     @classmethod
@@ -173,11 +194,17 @@ Respond in JSON format with your decision.""",
         recent_discussion_messages: List[Dict],
         agent_persona: PersonaType,
         costs: Dict[str, int],
-        rewards: Dict[str, Any]
+        rewards: Dict[str, Any],
+        current_opinion: Optional[float] = None,
+        initial_opinion: Optional[float] = None,
+        risk_perception: Optional[float] = None,
+        system_warning: str = "",
+        followees: Optional[List[str]] = None,
+        followers: Optional[List[str]] = None,
     ) -> str:
         """
         ユーザープロンプト（文脈付き）を構築
-        
+
         Args:
             agent_id: エージェントID
             current_balance: 現在の残高
@@ -189,14 +216,19 @@ Respond in JSON format with your decision.""",
             agent_persona: エージェントのペルソナ
             costs: アクションコスト
             rewards: 報酬パラメータ
-            
+            current_opinion: 主な提案に対する現在の意見 O_i(t)
+            initial_opinion: 主な提案に対する初期意見 O_i(0)
+            risk_perception: 現在のリスク認識 R_i(t)
+            system_warning: ガバナンス層からの警告文
+            followees: フォロー中のエージェントIDリスト
+            followers: フォロワーのエージェントIDリスト
+
         Returns:
             ユーザープロンプト
         """
         proposals_text = cls._format_proposals(recent_proposals)
         discussion_text = cls._format_discussion_messages(recent_discussion_messages)
-        
-        # アクションコスト/報酬の説明
+
         costs_text = cls._format_incentives(costs, rewards)
 
         phase_instructions = {
@@ -205,32 +237,55 @@ Respond in JSON format with your decision.""",
             "vote": "You are in the final voting phase. Choose one proposal to vote on, with support or opposition, or do nothing.",
         }.get(phase, "Decide the best action for this phase.")
 
+        opinion_section = ""
+        if current_opinion is not None and risk_perception is not None:
+            opinion_section = f"""Your Internal State:
+- Current Opinion on active proposals: {current_opinion:.2f} (0=strongly oppose, 1=strongly support)
+- Initial Opinion (anchor): {initial_opinion:.2f} (your starting stance)
+- Risk Perception: {risk_perception:.2f} (0=no risk, 1=extreme risk)
+"""
+
+        social_section = ""
+        if followees:
+            social_section = f"""Your Social Network:
+- You follow: {', '.join(followees[:8])}{'...' if len(followees) > 8 else ''}
+- Your followers: {(', '.join(followers[:5]) + '...') if followers else '(none)'}
+"""
+
+        warning_section = ""
+        if system_warning:
+            warning_section = f"""
+{system_warning}
+"""
+
         prompt = f"""Current Status:
 - Agent ID: {agent_id}
 - Balance: {current_balance} Token
 - Reputation: {current_reputation}
 - Consecutive inaction: {consecutive_inaction} turns
-    - Phase: {phase}
+- Phase: {phase}
 
-    Phase Instructions:
-    {phase_instructions}
+Phase Instructions:
+{phase_instructions}
 
 Available Actions:
 {costs_text}
+{opinion_section}{social_section}{warning_section}
+Recent Proposals in the Community:
+{proposals_text}
 
-    Recent Proposals in the Community:
-    {proposals_text}
-
-    Recent Discussion Messages:
-    {discussion_text}
+Recent Discussion Messages:
+{discussion_text}
 
 Guidelines:
 1. Follow your persona's tendencies
 2. Consider your token balance carefully
 3. JSON response format is REQUIRED
-    4. Be specific about target_proposal_id when commenting, supporting, opposing, or voting
-    5. Keep titles under 80 characters and content under 200 characters
-    6. Security Expert should avoid do_nothing when risky proposals exist and should post a warning comment
+4. Be specific about target_proposal_id when commenting, supporting, opposing, or voting
+5. Keep titles under 80 characters and content under 200 characters
+6. Security Expert should avoid do_nothing when risky proposals exist and should post a warning comment
+7. Include anxiety (0.0~1.0) and conformity (0.0~1.0) in your response
+8. Optionally include follow_actions to follow/unfollow other agents
 
 What action do you take this turn?
 
@@ -338,9 +393,7 @@ Response format (MUST be valid JSON):
             f"  - 5+ consecutive inactions: reputation -10, balance slashing -20"
         )
 
-        lines.append(
-            "  - Security Expert should prefer voting on risky posts instead of doing nothing"
-        )
+
         
         return "\n".join(lines)
 

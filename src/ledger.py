@@ -8,7 +8,7 @@
 
 from typing import Dict, List, Optional, Tuple
 from src.models import (
-    Agent, Transaction, TransactionType, PersonaType, SimulationState
+    Agent, Transaction, TransactionType, PersonaType, OpinionParams, SimulationState, PERSONA_DEFAULT_PARAMS
 )
 
 
@@ -46,16 +46,38 @@ class Ledger:
             initial_reputation: 初期レピュテーション
         """
         for agent_def in agent_definitions:
-            # per-agent overrides for initial balance/reputation
             bal = agent_def.get("initial_balance", initial_balance)
             rep = agent_def.get("initial_reputation", initial_reputation)
 
+            persona = PersonaType(agent_def["persona"])
+            params_dict = agent_def.get("opinion_params", {})
+
+            defaults = PERSONA_DEFAULT_PARAMS.get(persona, OpinionParams())
+            opinion_params = OpinionParams(
+                alpha=params_dict.get("alpha", defaults.alpha),
+                beta=params_dict.get("beta", defaults.beta),
+                gamma=params_dict.get("gamma", defaults.gamma),
+                lambda_=params_dict.get("lambda", defaults.lambda_),
+                w_sys=params_dict.get("w_sys", defaults.w_sys),
+                w_sns=params_dict.get("w_sns", defaults.w_sns),
+                b=params_dict.get("b", defaults.b),
+                default_anxiety=params_dict.get("default_anxiety", defaults.default_anxiety),
+                default_conformity=params_dict.get("default_conformity", defaults.default_conformity),
+            )
+
+            mock_emotion = agent_def.get("mock_emotion", {})
+            if "anxiety" in mock_emotion:
+                opinion_params.default_anxiety = mock_emotion["anxiety"]
+            if "conformity" in mock_emotion:
+                opinion_params.default_conformity = mock_emotion["conformity"]
+
             agent = Agent(
                 agent_id=agent_def["agent_id"],
-                persona=PersonaType(agent_def["persona"]),
+                persona=persona,
                 balance=bal,
                 reputation=rep,
-                consecutive_inaction=0
+                consecutive_inaction=0,
+                opinion_params=opinion_params,
             )
             self.state.add_agent(agent)
 

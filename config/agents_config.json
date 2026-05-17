@@ -9,6 +9,19 @@
         "create_post": 0.30,
         "vote_post": 0.60,
         "do_nothing": 0.10
+      },
+      "opinion_params": {
+        "alpha": 0.3,
+        "beta": 0.2,
+        "gamma": 0.15,
+        "lambda": 0.5,
+        "w_sys": 0.4,
+        "w_sns": 0.4,
+        "b": 0.1
+      },
+      "mock_emotion": {
+        "anxiety": 0.3,
+        "conformity": 0.3
       }
     },
     {
@@ -20,6 +33,19 @@
         "create_post": 0.30,
         "vote_post": 0.60,
         "do_nothing": 0.10
+      },
+      "opinion_params": {
+        "alpha": 0.3,
+        "beta": 0.2,
+        "gamma": 0.15,
+        "lambda": 0.5,
+        "w_sys": 0.4,
+        "w_sns": 0.4,
+        "b": 0.1
+      },
+      "mock_emotion": {
+        "anxiety": 0.3,
+        "conformity": 0.3
       }
     },
     {
@@ -31,6 +57,19 @@
         "create_post": 0.05,
         "vote_post": 0.80,
         "do_nothing": 0.15
+      },
+      "opinion_params": {
+        "alpha": 0.6,
+        "beta": 0.15,
+        "gamma": 0.05,
+        "lambda": 0.7,
+        "w_sys": 0.2,
+        "w_sns": 0.6,
+        "b": 0.05
+      },
+      "mock_emotion": {
+        "anxiety": 0.4,
+        "conformity": 0.7
       }
     },
     {
@@ -42,6 +81,19 @@
         "create_post": 0.10,
         "vote_post": 0.70,
         "do_nothing": 0.20
+      },
+      "opinion_params": {
+        "alpha": 0.7,
+        "beta": 0.1,
+        "gamma": 0.05,
+        "lambda": 0.6,
+        "w_sys": 0.1,
+        "w_sns": 0.7,
+        "b": 0.05
+      },
+      "mock_emotion": {
+        "anxiety": 0.5,
+        "conformity": 0.8
       }
     },
     {
@@ -53,6 +105,19 @@
         "create_post": 0.60,
         "vote_post": 0.20,
         "do_nothing": 0.20
+      },
+      "opinion_params": {
+        "alpha": 0.2,
+        "beta": 0.15,
+        "gamma": 0.1,
+        "lambda": 0.4,
+        "w_sys": 0.3,
+        "w_sns": 0.3,
+        "b": 0.05
+      },
+      "mock_emotion": {
+        "anxiety": 0.2,
+        "conformity": 0.2
       }
     },
     {
@@ -64,9 +129,21 @@
         "create_post": 0.00,
         "vote_post": 0.01,
         "do_nothing": 0.70
+      },
+      "opinion_params": {
+        "alpha": 0.05,
+        "beta": 0.05,
+        "gamma": 0.3,
+        "lambda": 0.2,
+        "w_sys": 0.1,
+        "w_sns": 0.05,
+        "b": 0.0
+      },
+      "mock_emotion": {
+        "anxiety": 0.1,
+        "conformity": 0.1
       }
-    }
-    ,
+    },
     {
       "agent_id": "agent_whale",
       "persona": "W",
@@ -77,6 +154,19 @@
         "create_post": 0.10,
         "vote_post": 0.85,
         "do_nothing": 0.05
+      },
+      "opinion_params": {
+        "alpha": 0.2,
+        "beta": 0.05,
+        "gamma": 0.2,
+        "lambda": 0.3,
+        "w_sys": 0.1,
+        "w_sns": 0.3,
+        "b": 0.0
+      },
+      "mock_emotion": {
+        "anxiety": 0.1,
+        "conformity": 0.4
       }
     },
     {
@@ -89,6 +179,19 @@
         "create_post": 0.20,
         "vote_post": 0.60,
         "do_nothing": 0.20
+      },
+      "opinion_params": {
+        "alpha": 0.1,
+        "beta": 0.5,
+        "gamma": 0.2,
+        "lambda": 0.8,
+        "w_sys": 0.6,
+        "w_sns": 0.2,
+        "b": 0.3
+      },
+      "mock_emotion": {
+        "anxiety": 0.7,
+        "conformity": 0.2
       }
     }
   ]

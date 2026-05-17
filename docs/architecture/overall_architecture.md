@@ -4,7 +4,8 @@
 
 ## 構成要素
 
-- Simulation（`mkkit`）: `SimulationEngine`、`AgentManager`、`TimelineManager`。LLM エージェント（`llm_local`/`llm_azure`/`llm_mock`）を用いて投稿・提案・投票をシミュレート。イベントは `EventProducer` を通じて外部へ送出。
+- Simulation（`mkkit`）: `SimulationEngine`、`AgentManager`、`GovernanceLayer`、`OpinionDynamicsEngine`、`TimelineManager`。LLM エージェント（`llm_local`/`llm_azure`/`llm_mock`）を用いて投稿・提案・投票をシミュレート。イベントは `EventProducer` を通じて外部へ送出。
+  - Governance 層の API 詳細 → [`governance_layer_interface.md`](./governance_layer_interface.md)
 - Event Bus: Kafka（topic: `proposals`, `discussion_messages`, `votes`, `belief_updates`, `risk_flags`）。イベントの分散キーは `agent_id` または `proposal_id`。
 - Stream Processor: Flink（または Kafka Streams）で検知ルール（10s スライディング窓等）を実行。検知結果は Redis と Kafka に出力。
 - Storage / Cache: Redis（検知結果、メトリクス、UI キャッシュ）。
@@ -31,6 +32,8 @@ flowchart LR
 
   subgraph Sim[Simulation Tier]
     SIM[SimulationEngine]
+    GOV[GovernanceLayer]
+    OD[OpinionDynamics]
     AGT[AgentManager]
     TL[TimelineManager]
   end
@@ -41,8 +44,11 @@ flowchart LR
     MOCK[llm_mock]
   end
 
+  SIM --> GOV
+  SIM --> OD
+  GOV -->|W| OD
+  OD -->|updated R_i, O_i| AGT
   SIM --> AGT
-  SIM --> TL
   AGT --> LOCAL
   AGT --> AZURE
   AGT --> MOCK

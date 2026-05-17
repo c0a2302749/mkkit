@@ -28,15 +28,19 @@
 - 提案に投票する
 - 自身の残高、評判、直近文脈に基づいて判断する
 
-### 2.2 Monitoring / Governance Layer
+### 2.2 Governance Layer
 
-DAO 側の管理エージェントは以下を行う。
+DAO 側のガバナンス層（`GovernanceLayer`）は以下を行う。
 
-- リスク検知
-- 異常行動の可視化
-- 介入コメントの生成
-- ルール違反や高リスク投稿への警告
+- 提案テキスト・議論メッセージからのリスクキーワードスキャン
+- 発言集中度・ハブ支配度の計測によるシステムリスクスコア $W$ の算出
+- リスクスコアに応じたシステム警告文の生成（全エージェントのプロンプトに注入）
+- 意見動学モデル（$W \to R_i \to O_i$）を通じたエージェント行動への間接的影響
 - 将来的にはアクセス制御、スラッシング、投票制限を担当
+
+**設計上の決定**: Security Expert は通常エージェントとして振る舞う（persona パラメータ `w_sys` / `beta` でリスク感受性を表現）。システム警告の発行は Governance 層が一元管理する。
+
+> Governance 層の詳細な API・設定・拡張方法は別文書 → [`governance_layer_interface.md`](./governance_layer_interface.md)
 
 ### 2.3 Shared Infrastructure Layer
 
@@ -143,48 +147,44 @@ class ParticipantAgentInterface:
 - LLM / モック分岐: [src/agent_manager.py](../../src/agent_manager.py)
 - 行動実行: [src/simulation_engine.py](../../src/simulation_engine.py)
 
-## 5. Monitoring / Governance Agent Interface
+## 5. Governance Agent Interface
 
 ### 5.1 Responsibility
 
-DAO 側の監視/管理エージェントは、参加者の出力を監視し、リスクに応じて警告・抑止・記録を行う。
+DAO 側のガバナンス層（`GovernanceLayer`）は、参加者の出力を監視し、リスクスコア $W$ を算出、全エージェントにシステム警告を注入する。
 
 ### 5.2 Interface
 
 ```python
-class MonitoringAgentInterface:
-    def inspect(self, observation) -> dict:
+class GovernanceLayer:
+    def compute_system_risk_score(self, state, social_graph=None) -> float:
         ...
 
-    def classify_risk(self, item) -> dict:
+    def build_system_warning(self, risk_score, details=None) -> str:
         ...
 
-    def issue_policy(self, report) -> dict:
-        ...
-
-    def intervene(self, target_id, policy_action) -> dict:
+    def get_summary(self) -> dict:
         ...
 ```
 
 ### 5.3 Input
 
-- 投稿、提案、議論、投票のログ
-- 参加者の属性と行動履歴
-- リスクキーワード、パターン、コンテキスト
-- ガバナンスポリシー
+- 全提案（タイトル＋内容）
+- 全議論メッセージ
+- ソーシャルグラフ（フォロワー関係）
+- 過去のリスクスコア履歴
 
 ### 5.4 Output
 
-- リスク判定
-- 警告文
-- 制限/抑止アクション
-- 監査用トレース
+- システムリスクスコア $W$（0.0〜1.0）
+- システム警告文（`[SYSTEM] Caution: ...` / `[SYSTEM WARNING] ...`、閾値は設定ファイルで調整可能）
+- サマリー情報（履歴付き）
 
 ### 5.5 Current Code Mapping
 
-- リスク検知フック: [src/extension_points.py](../../src/extension_points.py)
+- リスク検知・スコア合成・警告生成: [src/governance.py](../../src/governance.py)
 - 提案レベルの監査情報: [src/timeline.py](../../src/timeline.py)
-- セキュリティ専門家の介入ロジック: [src/agent_manager.py](../../src/agent_manager.py)
+- システム警告のエージェントプロンプト注入: [src/agent_manager.py](../../src/agent_manager.py) / [src/prompt_engine.py](../../src/prompt_engine.py)
 - 監査レポート生成: [audit_emergent_influence.py](../../audit_emergent_influence.py)
 
 ## 6. 代表図
@@ -202,10 +202,10 @@ flowchart LR
     A2[Persona Rules / Prompt Engine]
   end
 
-  subgraph Governance[Monitoring / Governance Layer]
-    M1[Risk Detectors]
-    M2[Security / Moderation Agent]
-    M3[Access / Slashing / Warning Policy]
+  subgraph Governance[Governance Layer]
+    G1[Risk Detection: keywords / concentration / hub dominance]
+    G2[System Risk Score W]
+    G3[System Warning Injection → All Agents]
   end
 
   subgraph Analytics[Observation / Analytics]
@@ -216,10 +216,10 @@ flowchart LR
 
   A1 --> A2 --> UI
   UI --> TL --> LD
-  TL --> M1
-  M1 --> M2
-  M2 --> M3
-  M3 --> UI
+  TL --> G1
+  G1 --> G2
+  G2 --> G3
+  G3 -.->|system_warning injected| A1
   TL --> S1
   TL --> S2
   S1 --> S3
@@ -230,33 +230,46 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
+  participant Gov as Governance Layer
+  participant OD as Opinion Dynamics
   participant Agent as Participant Agent
   participant Sim as Simulation Engine
   participant TL as Timeline Manager
-  participant Mon as Monitoring Agent
   participant Ana as Analytics
 
+  Note over Gov,TL: Turn start: Governance computes W
+  Gov->>Gov: compute_system_risk_score(state, graph)
+  Gov-->>OD: W = {risk_score}
+
+  Note over OD,Agent: Opinion update (W → R_i → O_i)
+  OD->>OD: update_risk_perception(W)
+  OD-->>Agent: updated R_i, O_i
+
+  Note over Agent,TL: Agent decides with system warning
+  Gov-->>Agent: system_warning (if W > threshold)
   Agent->>Sim: decide_action()
   Sim->>TL: add_proposal / add_discussion_message / add_proposal_vote
-  TL->>Mon: run_risk_detectors(item)
-  Mon-->>Sim: risk_report / warning
+
+  Note over Sim,Ana: After action: statistics
   Sim->>Ana: export logs and statistics
   Ana-->>Human: charts / audit report
 ```
 
 ## 8. 実装優先度
 
-1. 監視エージェントを独立クラス化し、Participant Agent から分離する。
-2. リスク判定をキーワード中心から、構文・文脈・行動履歴ベースへ拡張する。
-3. 100 名規模の設定と、少数の攻撃者注入シナリオを標準化する。
-4. ネットワーク可視化を追加し、影響伝播と中心性を見える化する。
-5. DAO ルールとしての制御アクション（警告、制限、スラッシング）を実行可能にする。
+1. ~~監視エージェントを独立クラス化し、Participant Agent から分離する。~~ **→ 完了（`GovernanceLayer` として独立）**
+2. リスク検知をキーワード中心から、頻度・関係構造・意味内容の3軸へ拡張する（フェーズ2実装予定）。
+3. ~~100 名規模の設定と、少数の攻撃者注入シナリオを標準化する。~~ **→ 完了（`max_agents: 100`, `agitator_ratio` + `PersonaType.AGITATOR`）**
+4. ~~ネットワーク可視化を追加し、影響伝播と中心性を見える化する。~~ **→ 完了（`network_viz.py` + `plot_network.py`）**
+5. DAO ルールとしての制御アクション（自動スラッシング、投票制限）を実行可能にする。
 
 ## 9. 現状との差分
 
 - 参加者エージェント: 実装済み。
-- 監視/管理エージェント: 部分実装。
+- ガバナンス層（`GovernanceLayer`）: **実装済み**（リスクキーワードスキャン + 発言集中度 + ハブ支配度 → システム警告注入）
+- 意見動学モデル（$W \to R_i \to O_i$）: **実装済み**（ガバナンスの $W$ を `_update_opinions` でエージェントの $R_i$ に反映）
+- Security Expert 特権ロジック: **削除済み**（persona パラメータで自然にリスク感受性を表現）
 - 明示的な interface 契約: この文書で定義。
 - 代表図: この文書で定義。
-- 100 名規模: 未実装。
-- ネットワーク可視化: 未実装。
+- 100 名規模: **実装済み**（`max_agents: 100`, エージェント定義を循環、`agitator_ratio` で扇動者注入可能）
+- ネットワーク可視化: **実装済み**（`network_viz.py` JSON + `plot_network.py` PDF）

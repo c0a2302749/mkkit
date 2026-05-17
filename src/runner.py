@@ -47,7 +47,10 @@ class SimulationRunner:
             (num_turns, num_agents, initial_balance)
         """
         num_turns = max(1, min(1000, self.args.turns))
-        num_agents = max(1, min(10, self.args.agents))
+        from src.config_loader import ConfigLoader
+        sim_config = ConfigLoader.load_simulation_config()
+        max_agents = sim_config.get("simulation", {}).get("max_agents", 100)
+        num_agents = max(1, min(max_agents, self.args.agents))
         initial_balance = max(10, self.args.balance)
         return num_turns, num_agents, initial_balance
 
@@ -86,7 +89,7 @@ class SimulationRunner:
                     # ollama に失敗したら LM Studio を明示的に試す
                     import os
                     lm_env = os.getenv("LM_STUDIO_BASE_URL")
-                    if self.llm_provider.provider != "lm_studio" and (lm_env or True):
+                    if self.llm_provider.provider != "lm_studio" and lm_env:
                         print("🔁 ollama に失敗したため LM Studio を試行します...")
                         try:
                             self.llm_provider = LocalLLMProvider({"provider": "lm_studio"})
@@ -140,9 +143,6 @@ class SimulationRunner:
             "risky_posts_created",
             "risky_votes_recorded",
             "risky_vote_share",
-            "security_active_actions",
-            "security_participation_rate",
-            "security_risky_votes",
             "whale_votes_recorded",
         ]
         averages = {}

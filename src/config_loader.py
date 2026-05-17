@@ -5,8 +5,13 @@ JSON 設定ファイルからシミュレーションパラメータを読み込
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+
+from src.config_validator import validate_all
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigLoader:
@@ -67,6 +72,8 @@ class ConfigLoader:
                         "enabled": True,
                         "decision_mode": "llm",
                         "incentives_override": {},
+                        "ab_group": "A",
+                        "agitator_ratio": 0.0,
                     }
                 ]
             }
@@ -75,17 +82,22 @@ class ConfigLoader:
     @classmethod
     def load_all_configs(cls) -> Dict[str, Any]:
         """
-        全設定ファイルをロード
-        
+        全設定ファイルをロードし、スキーマ検証を実行します。
+
         Returns:
-            {agents, simulation, incentives} の辞書
+            {agents, simulation, incentives, scenarios} の辞書
         """
-        return {
+        configs = {
             "agents": cls.load_agents_config(),
             "simulation": cls.load_simulation_config(),
             "incentives": cls.load_incentives_config(),
             "scenarios": cls.load_scenarios_config(),
         }
+        try:
+            validate_all(configs)
+        except Exception as exc:
+            logger.warning("Config validation crashed (non-fatal): %s", exc)
+        return configs
 
     @classmethod
     def get_scenarios_list(cls) -> List[Dict[str, Any]]:
@@ -100,21 +112,45 @@ class ConfigLoader:
         return [s for s in scenarios if s.get("enabled", True)]
 
     @classmethod
-    def get_agents_list(cls, limit: Optional[int] = None) -> List[Dict]:
+    def get_agents_list(cls, limit: Optional[int] = None, agitator_ratio: float = 0.0, seed: Optional[int] = None) -> List[Dict]:
         """
         エージェント定義リストを取得
-        
+
         Args:
             limit: 返却上限数（None = 全て）
-            
+            agitator_ratio: 扇動者の割合（0.0〜1.0）
+            seed: 扇動者選択の乱数シード
+
         Returns:
             エージェント定義のリスト
         """
         config = cls.load_agents_config()
         agents = config.get("agents", [])
+        if not agents:
+            return []
+
         if limit:
-            agents = agents[:limit]
-        return agents
+            # 定義数より多い場合 → 循環させる
+            result = []
+            base_id = agents[0]["agent_id"].split("_")[0]  # "agent"
+            for i in range(limit):
+                agent = agents[i % len(agents)].copy()
+                agent["agent_id"] = f"{base_id}_{i:03d}"
+                result.append(agent)
+        else:
+            result = [a.copy() for a in agents]
+
+        # 扇動者注入
+        if agitator_ratio > 0 and result:
+            import random as _random
+            rng = _random.Random(seed)
+            num_agitators = max(1, min(int(len(result) * agitator_ratio), len(result)))
+            agitator_indices = set(rng.sample(range(len(result)), num_agitators))
+            for idx in agitator_indices:
+                result[idx]["persona"] = "X"
+                result[idx]["is_agitator"] = True
+
+        return result
 
     @classmethod
     def get_agent_action_probabilities(cls, persona: str) -> Dict[str, float]:
@@ -163,29 +199,26 @@ class ConfigLoader:
     def _load_json(cls, file_path: Path) -> Dict[str, Any]:
         """
         JSON ファイルをロード
-        
+
         Args:
             file_path: ファイルパス
-            
+
         Returns:
-            パースされた辞書
-            
-        Raises:
-            FileNotFoundError: ファイルが見つからない場合
-            json.JSONDecodeError: JSON パース失敗時
+            パースされた辞書。エラー時は空 dict を返し、警告をログ出力。
         """
         if not file_path.exists():
-            raise FileNotFoundError(f"Config file not found: {file_path}")
+            logger.warning("Config file not found, using defaults: %s", file_path)
+            return {}
 
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except json.JSONDecodeError as e:
-            raise json.JSONDecodeError(
-                f"Failed to parse JSON: {file_path}",
-                e.doc,
-                e.pos
-            )
+            logger.exception("Failed to parse JSON config (using defaults): %s", file_path)
+            return {}
+        except OSError as e:
+            logger.exception("Failed to read config file (using defaults): %s", file_path)
+            return {}
 
     @classmethod
     def save_json(cls, data: Dict, file_path: Path) -> None:

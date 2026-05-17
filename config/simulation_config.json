@@ -2,7 +2,7 @@
   "simulation": {
     "default_turns": 50,
     "default_num_agents": 5,
-    "max_agents": 10,
+    "max_agents": 100,
     "initial_balance": 100,
     "initial_reputation": 50,
     "recent_posts_context": 5
@@ -11,6 +11,15 @@
     "inaction_threshold": 5,
     "vote_reward_threshold": 5,
     "post_content_max_length": 200,
-    "random_seed": null
+    "random_seed": null,
+    "security_intervention_reward": false,
+    "risk_threshold_caution": 0.3,
+    "risk_threshold_warning": 0.6,
+    "llm_concurrency": 5
+  },
+  "network_defaults": {
+    "topology": "small_world",
+    "k": 4,
+    "p": 0.1
   }
 }

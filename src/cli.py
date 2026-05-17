@@ -54,7 +54,7 @@ class CLIArgumentParser:
             type=str,
             default="azure",
             choices=["mock", "local", "azure"],
-            help="LLMプロバイダ: mock=モック, local=ollama, azure=Azure OpenAI。デフォルト: mock"
+            help="LLMプロバイダ: mock=モック, local=ollama, azure=Azure OpenAI。デフォルト: azure"
         )
         parser.add_argument(
             "--verbose",

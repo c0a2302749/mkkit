@@ -53,28 +53,57 @@ def _plot_lines(
 
 
 def _plot_single_scenario(df: pd.DataFrame, symbol: str, output_path: Path) -> None:
-    """シナリオ単体の主要指標グラフを保存"""
+    """シナリオ単体の主要指標グラフを保存（経済＋意見動学）"""
     plt.style.use("ggplot")
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+
+    opinion_available = "avg_opinion" in df.columns
+    n_cols = 3 if opinion_available else 2
+    n_rows = 3
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(n_cols * 4.5, n_rows * 3), sharex=True)
 
     plots = [
         ("gini_coefficient", "Gini Coefficient"),
         ("avg_balance", "Average Balance"),
         ("posts_created", "Posts Created"),
-        ("votes_recorded", "Votes Recorded"),
+        ("proposal_votes_recorded", "Votes"),
+        ("discussion_messages_recorded", "Discussion"),
+        ("inactions", "Inactions"),
     ]
 
-    for ax, (metric, label) in zip(axes.flatten(), plots):
+    for idx, (metric, label) in enumerate(plots):
+        row, col = divmod(idx, n_cols)
+        ax = axes[row, col]
         if metric in df.columns:
             ax.plot(df["turn"], df[metric], linewidth=2.2, color="#2c3e50")
-        ax.set_title(label)
+        ax.set_title(label, fontsize=10)
         ax.grid(True, linestyle="--", alpha=0.7)
 
-    for ax in axes[-1]:
-        ax.set_xlabel("Turn")
+    if opinion_available:
+        opinion_plots = [
+            ("avg_opinion", "Avg Opinion (O_i)"),
+            ("opinion_divergence", "Opinion Divergence"),
+            ("avg_risk_perception", "Avg Risk (R_i)"),
+        ]
+        for idx, (metric, label) in enumerate(opinion_plots):
+            row = 2
+            col = idx
+            ax = axes[row, col]
+            if metric in df.columns:
+                ax.plot(df["turn"], df[metric], linewidth=2.2, color="#e74c3c")
+            ax.set_title(label, fontsize=10)
+            ax.grid(True, linestyle="--", alpha=0.7)
+    else:
+        for col in range(n_cols):
+            axes[2, col].set_visible(False)
 
-    fig.suptitle(f"Scenario {symbol} Overview", fontsize=15)
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    for row in range(n_rows):
+        axes[row, 0].set_ylabel("Value", fontsize=8)
+    for col in range(n_cols):
+        axes[-1, col].set_xlabel("Turn", fontsize=9)
+
+    fig.suptitle(f"Scenario {symbol} Overview", fontsize=14)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=240)
     plt.close(fig)
@@ -259,7 +288,106 @@ def generate_run_plots(run_id: str, logs_root: str = "logs", outputs_root: str =
     plt.close(fig)
     saved.append(p)
 
-    # 7) シナリオ単体グラフ（A/B線が重なる場合でも確認可能）
+    # 7) 意見動学系（平均意見・乖離度・リスク認識）
+    opinion_metrics = [
+        ("avg_opinion", "Avg Opinion (O_i)"),
+        ("opinion_divergence", "Opinion Divergence (Std Dev)"),
+        ("avg_risk_perception", "Avg Risk Perception (R_i)"),
+    ]
+    has_any_opinion = any(
+        metric in df.columns
+        for metric, _ in opinion_metrics
+        for df in data_map.values()
+    )
+    if has_any_opinion:
+        p = output_dir / "opinion_metrics_comparison.png"
+        plt.style.use("ggplot")
+        fig, axes = plt.subplots(len(opinion_metrics), 1, figsize=(11, 10), sharex=True)
+        if len(opinion_metrics) == 1:
+            axes = [axes]
+        for i, (metric, label) in enumerate(opinion_metrics):
+            ax = axes[i]
+            for symbol in sorted(data_map.keys()):
+                df = data_map[symbol]
+                if metric not in df.columns:
+                    continue
+                ax.plot(df["turn"], df[metric], label=f"Scenario {symbol}", linewidth=2.0)
+            ax.set_ylabel(label)
+            ax.grid(True, linestyle="--", alpha=0.7)
+            if i == 0:
+                ax.legend(loc="best", fontsize=10)
+        axes[-1].set_xlabel("Turn")
+        fig.suptitle("Opinion Dynamics Metrics Comparison", fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(p, dpi=240)
+        plt.close(fig)
+        saved.append(p)
+
+    # 8) 感情指標（不安度・同調度）
+    emotion_metrics = [
+        ("avg_anxiety", "Avg Anxiety"),
+        ("avg_conformity", "Avg Conformity"),
+    ]
+    has_any_emotion = any(
+        metric in df.columns
+        for metric, _ in emotion_metrics
+        for df in data_map.values()
+    )
+    if has_any_emotion:
+        p = output_dir / "emotion_metrics_comparison.png"
+        plt.style.use("ggplot")
+        fig, axes = plt.subplots(len(emotion_metrics), 1, figsize=(11, 7), sharex=True)
+        if len(emotion_metrics) == 1:
+            axes = [axes]
+        for i, (metric, label) in enumerate(emotion_metrics):
+            ax = axes[i]
+            for symbol in sorted(data_map.keys()):
+                df = data_map[symbol]
+                if metric not in df.columns:
+                    continue
+                ax.plot(df["turn"], df[metric], label=f"Scenario {symbol}", linewidth=2.0)
+            ax.set_ylabel(label)
+            ax.grid(True, linestyle="--", alpha=0.7)
+            if i == 0:
+                ax.legend(loc="best", fontsize=10)
+        axes[-1].set_xlabel("Turn")
+        fig.suptitle("Agent Emotion Metrics Comparison", fontsize=15)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(p, dpi=240)
+        plt.close(fig)
+        saved.append(p)
+
+    # 9) システムリスクスコア
+    has_risk_score = any("system_risk_score" in df.columns for df in data_map.values())
+    if has_risk_score:
+        p = output_dir / "system_risk_score_comparison.png"
+        _plot_lines(
+            data_map,
+            metric="system_risk_score",
+            title="System Risk Score Comparison",
+            y_label="Risk Score (0=Safe, 1=Dangerous)",
+            output_path=p,
+            ylim_bottom=0,
+        )
+        saved.append(p)
+
+    # 10) ネットワーク密度
+    has_density = any("network_density" in df.columns for df in data_map.values())
+    if has_density:
+        p = output_dir / "network_density_comparison.png"
+        _plot_lines(
+            data_map,
+            metric="network_density",
+            title="Social Network Density Comparison",
+            y_label="Density (0=Sparse, 1=Complete)",
+            output_path=p,
+            ylim_bottom=0,
+        )
+        saved.append(p)
+
+    # 11) シナリオ単体グラフ（A/B線が重なる場合でも確認可能）
     for symbol in sorted(data_map.keys()):
         p = output_dir / f"scenario_{symbol}_overview.png"
         _plot_single_scenario(data_map[symbol], symbol=symbol, output_path=p)
