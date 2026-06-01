@@ -77,6 +77,7 @@ class TimelineManager:
         content: str,
         created_turn: int,
         metadata: Optional[Dict] = None,
+        risk_score: Optional[float] = None,
     ) -> int:
         """新規提案をタイムラインに追加"""
         proposal_id = self.state.get_next_proposal_id()
@@ -88,6 +89,9 @@ class TimelineManager:
             created_turn=created_turn,
             metadata=metadata or {},
         )
+
+        if risk_score is not None:
+            proposal.metadata["risk_score"] = round(risk_score, 4)
 
         risk_results = run_risk_detectors(proposal.to_dict())
         if risk_results:
@@ -292,12 +296,18 @@ class TimelineManager:
         """
         直近 n 件の提案を取得（エージェント決定用の文脈）。
         agent_id が指定され、social_graph が設定されている場合、
-        フォロー中のエージェントの提案のみを返す。
+        フォロー中のエージェントの提案 + フォロー中エージェントがrepostした提案を返す。
         """
         proposals = self.state.get_recent_proposals(n)
         reachable = self._get_reachable_authors(agent_id)
         if reachable is not None:
-            proposals = [p for p in proposals if p.author_id in reachable]
+            def is_reachable(p: Proposal) -> bool:
+                if p.author_id in reachable:
+                    return True
+                if hasattr(p, "reposted_by") and p.reposted_by & reachable:
+                    return True
+                return False
+            proposals = [p for p in proposals if is_reachable(p)]
         return [p.to_dict() for p in proposals]
 
     def get_recent_discussion_messages(self, proposal_id: Optional[int] = None, n: int = 10, agent_id: Optional[str] = None) -> List[Dict]:

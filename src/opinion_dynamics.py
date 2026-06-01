@@ -154,12 +154,10 @@ class OpinionDynamicsEngine:
         """
         base = {
             PersonaType.RATIONAL: 0.5,
-            PersonaType.AUTHORITY_FOLLOWER: 0.6,
             PersonaType.CONFORMIST: 0.5,
             PersonaType.INFORMATION_SEEKER: 0.5,
-            PersonaType.APATHETIC: 0.5,
-            PersonaType.WHALE: 0.6,
-            PersonaType.SECURITY_EXPERT: 0.4,
+            PersonaType.RISK_OVERESTIMATOR: 0.4,
+            PersonaType.SKEPTIC: 0.4,
             PersonaType.AGITATOR: 0.7,
         }.get(persona, 0.5)
 

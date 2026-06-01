@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Any, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.models import SimulationState
@@ -36,14 +36,26 @@ class GovernanceLayer:
         self,
         state: "SimulationState",
         social_graph: Optional["SocialGraph"] = None,
+        opinion_distribution: Optional[Dict[str, float]] = None,
+        exposure_summary: Optional[Dict[str, float]] = None,
     ) -> float:
         """
         リスクスコア計算（0.0〜1.0）。
 
-        要素（段階的実装）:
+        要素:
         1. 意味内容: 危険キーワード含有提案/議論メッセージの割合
         2. 頻度: 投稿集中度（最もアクティブなエージェントの割合）
         3. 関係構造: ハブエージェントの支配度
+        4. 意見分布: 分極度（opinion_distribution が与えられた場合）
+        5. 曝露バイアス: エコーチェンバー浸食度（exposure_summary が与えられた場合）
+
+        Args:
+            state: シミュレーション状態
+            social_graph: ソーシャルグラフ
+            opinion_distribution: StatisticsCalculator.compute_opinion_distribution() の返値
+                                または None（分極度計算なし）
+            exposure_summary: {"avg_exposure_bias": float, "max_exposure_bias": float}
+                            または None（曝露バイアス計算なし）
 
         Returns:
             合成リスクスコア
@@ -99,6 +111,16 @@ class GovernanceLayer:
                     hub_dominance = max_followers / total_agents
                     scores.append(hub_dominance * 0.3)
 
+        if opinion_distribution is not None:
+            polarization_index = opinion_distribution.get("polarization_index", 0.0)
+            scores.append(polarization_index * 0.7)
+
+        if exposure_summary is not None:
+            avg_bias = exposure_summary.get("avg_exposure_bias", 0.0)
+            max_bias = exposure_summary.get("max_exposure_bias", 0.0)
+            exposure_score = avg_bias * 0.5 + max_bias * 0.3
+            scores.append(exposure_score)
+
         if not scores:
             return 0.0
 
@@ -153,6 +175,10 @@ class GovernanceLayer:
                 detail_strs.append(f"keyword anomalies: {details['keyword_risk']:.2f}")
             if "concentration" in details:
                 detail_strs.append(f"posting concentration: {details['concentration']:.2f}")
+            if "polarization_index" in details:
+                detail_strs.append(f"opinion polarization: {details['polarization_index']:.2f}")
+            if "avg_exposure_bias" in details:
+                detail_strs.append(f"avg exposure bias: {details['avg_exposure_bias']:.2f}")
             if detail_strs:
                 warning += f" ({'; '.join(detail_strs)})"
 

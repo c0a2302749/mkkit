@@ -4,8 +4,11 @@
 ジニ係数やハーフィンダール指数などの統計指標を計算します。
 """
 
-from typing import Dict, List
+from typing import Dict, List, Optional, TYPE_CHECKING
 import math
+
+if TYPE_CHECKING:
+    from src.models import Agent
 
 
 class StatisticsCalculator:
@@ -95,6 +98,36 @@ class StatisticsCalculator:
         top_sum = sum(sorted_counts[:top_k])
 
         return top_sum / total
+
+    @staticmethod
+    def compute_opinion_distribution(agents: Dict[str, "Agent"]) -> Optional[Dict[str, float]]:
+        """
+        エージェント群の意見分布（分極度）を計算。
+
+        Returns:
+            {"mean_opinion": 平均意見値, "std_dev": 標準偏差, "polarization_index": 分極度(0〜1)}
+            または全エージェントに意見が1つもない場合 None
+        """
+        all_opinions = []
+        for agent in agents.values():
+            for state in agent.opinions.values():
+                all_opinions.append(state.opinion)
+
+        if not all_opinions:
+            return None
+
+        n = len(all_opinions)
+        mean = sum(all_opinions) / n
+        variance = sum((v - mean) ** 2 for v in all_opinions) / n
+        std_dev = math.sqrt(variance)
+
+        polarization_index = min(1.0, std_dev * 2.0)
+
+        return {
+            "mean_opinion": round(mean, 4),
+            "std_dev": round(std_dev, 4),
+            "polarization_index": round(polarization_index, 4),
+        }
 
     @staticmethod
     def calculate_statistics_summary(

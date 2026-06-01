@@ -26,6 +26,7 @@ from src.streams import get_event_producer
 from src.social_graph import SocialGraph
 from src.opinion_dynamics import OpinionDynamicsEngine
 from src.governance import GovernanceLayer, RISKY_KEYWORDS
+from src.statistics import StatisticsCalculator
 
 
 class SimulationEngine:
@@ -46,10 +47,10 @@ class SimulationEngine:
         self.opinion_dynamics: Optional[OpinionDynamicsEngine] = None
         self.governance: Optional[GovernanceLayer] = None
         self._opinion_state_log: List[Dict] = []
+        self._repost_log: List[Dict] = []
         self._system_risk_score: float = 0.0
         self._llm_semaphore = asyncio.Semaphore(
-            self.state.config.get("simulation", {})
-            .get("parameters", {})
+            self.state.config.get("parameters", {})
             .get("llm_concurrency", 5)
         )
 
@@ -98,6 +99,7 @@ class SimulationEngine:
         self.state.num_turns = num_turns
         self.state.config = {
             "simulation": simulation_config.get("simulation", {}),
+            "parameters": simulation_config.get("parameters", {}),
             "incentives": incentive_config.get("incentives", {}),
             "scenario": scenario_config or {},
         }
@@ -123,7 +125,7 @@ class SimulationEngine:
 
         # ガバナンス層
         governance_enabled = (scenario_config or {}).get("governance_enabled", True)
-        params = self.state.config.get("simulation", {}).get("parameters", {})
+        params = self.state.config.get("parameters", {})
         self.governance = GovernanceLayer(
             enabled=governance_enabled,
             risk_threshold_caution=params.get("risk_threshold_caution", 0.3),
@@ -143,7 +145,7 @@ class SimulationEngine:
                 title = seed_proposal.get("title") or seed_proposal.get("content", "Seed proposal")[:80]
                 content = seed_proposal.get("content")
                 if author_id and content:
-                    self.timeline.add_proposal(author_id, title, content, created_turn=0)
+                    self.timeline.add_proposal(author_id, title, content, created_turn=0, risk_score=0.0)
 
     def _phase_for_turn(self, turn_num: int) -> str:
         if turn_num == 1:
@@ -399,11 +401,9 @@ class SimulationEngine:
         support_actions = 0
         oppose_actions = 0
         comment_actions = 0
-        whale_votes_recorded = 0
-
+        total_reposts = 0
         security_reward_enabled = (
             self.state.config
-            .get("simulation", {})
             .get("parameters", {})
             .get("security_intervention_reward", False)
         )
@@ -424,6 +424,7 @@ class SimulationEngine:
                     title=action.proposal_title or f"Proposal from {action.agent_id}",
                     content=action.content or "",
                     created_turn=turn_num,
+                    risk_score=self._system_risk_score,
                 )
                 proposals_created += 1
                 if self._is_risky_text(action.content or ""):
@@ -461,6 +462,18 @@ class SimulationEngine:
                 proposal = self.state.get_proposal(action.target_proposal_id)
                 if proposal and self._is_risky_proposal(proposal.to_dict()):
                     risky_discussion_messages += 1
+                if action.repost_of is not None:
+                    reposted = self.state.get_proposal(action.repost_of)
+                    if reposted:
+                        reposted.repost_count += 1
+                        reposted.reposted_by.add(action.agent_id)
+                        total_reposts += 1
+                        self._repost_log.append({
+                            "turn": turn_num,
+                            "reposter": action.agent_id,
+                            "proposal_id": reposted.proposal_id,
+                            "proposal_author": reposted.author_id,
+                        })
                 self.ledger.reset_inaction_counter(action.agent_id)
                 continue
 
@@ -481,16 +494,14 @@ class SimulationEngine:
                 proposal = self.state.get_proposal(action.target_proposal_id)
                 if proposal and self._is_risky_proposal(proposal.to_dict()):
                     risky_proposal_votes += 1
-                    if security_reward_enabled and agent and agent.persona == PersonaType.SECURITY_EXPERT:
+                    if security_reward_enabled and agent and agent.persona == PersonaType.RISK_OVERESTIMATOR:
                         self.ledger.apply_reward(
                             turn=turn_num,
                             agent_id=action.agent_id,
                             reward=self.state.config["incentives"].get("rewards", {}).get("security_expert", {}).get("amount", 0.5),
-                            reason=f"Security Expert intervention reward for risky proposal {action.target_proposal_id}",
+                            reason=f"Risk Overestimator intervention reward for risky proposal {action.target_proposal_id}",
                             tx_type=TransactionType.REWARD_SECURITY_INTERVENTION,
                         )
-                if agent and agent.persona == PersonaType.WHALE:
-                    whale_votes_recorded += 1
                 self.ledger.reset_inaction_counter(action.agent_id)
                 continue
 
@@ -509,7 +520,18 @@ class SimulationEngine:
             "support_actions": support_actions,
             "oppose_actions": oppose_actions,
             "comment_actions": comment_actions,
-            "whale_votes_recorded": whale_votes_recorded,
+            "total_reposts": total_reposts,
+        }
+
+    def _build_exposure_summary(self) -> Dict[str, float]:
+        """ターン終了時の曝露バイアス統計を集計して返す"""
+        agents = list(self.state.agents.values())
+        if not agents:
+            return {"avg_exposure_bias": 0.0, "max_exposure_bias": 0.0}
+        biases = [a.exposure_bias for a in agents]
+        return {
+            "avg_exposure_bias": round(sum(biases) / len(biases), 4),
+            "max_exposure_bias": round(max(biases), 4),
         }
 
     def _store_action_emotions(self, actions: List[Action]) -> None:
@@ -564,30 +586,36 @@ class SimulationEngine:
         action_dicts = [a.to_dict() for a in valid_actions if a.follow_actions]
         result = self.social_graph.process_follow_actions(action_dicts)
 
-        all_opinions: Dict[str, Dict[int, float]] = {}
-        for aid, agent in self.state.agents.items():
-            all_opinions[aid] = {
-                pid: state.opinion
-                for pid, state in agent.opinions.items()
-            }
+        dynamic_network = (
+            self.state.config
+            .get("parameters", {})
+            .get("dynamic_network", False)
+        )
+        if dynamic_network:
+            all_opinions: Dict[str, Dict[int, float]] = {}
+            for aid, agent in self.state.agents.items():
+                all_opinions[aid] = {
+                    pid: state.opinion
+                    for pid, state in agent.opinions.items()
+                }
 
-        all_follow_actions: List[Dict] = []
-        for aid in self.state.agents:
-            agent_actions = self.social_graph.compute_follow_actions_by_similarity(
-                agent_id=aid,
-                opinions=all_opinions.get(aid, {}),
-                all_agent_opinions=all_opinions,
-            )
-            if agent_actions:
-                all_follow_actions.append({
-                    "agent_id": aid,
-                    "follow_actions": agent_actions,
-                })
+            all_follow_actions: List[Dict] = []
+            for aid in self.state.agents:
+                agent_actions = self.social_graph.compute_follow_actions_by_similarity(
+                    agent_id=aid,
+                    opinions=all_opinions.get(aid, {}),
+                    all_agent_opinions=all_opinions,
+                )
+                if agent_actions:
+                    all_follow_actions.append({
+                        "agent_id": aid,
+                        "follow_actions": agent_actions,
+                    })
 
-        if all_follow_actions:
-            auto_result = self.social_graph.process_follow_actions(all_follow_actions)
-            result["follows"] += auto_result["follows"]
-            result["unfollows"] += auto_result["unfollows"]
+            if all_follow_actions:
+                auto_result = self.social_graph.process_follow_actions(all_follow_actions)
+                result["follows"] += auto_result["follows"]
+                result["unfollows"] += auto_result["unfollows"]
 
         for agent in self.state.agents.values():
             if agent.followees != self.social_graph.get_followees(agent.agent_id):
@@ -613,8 +641,14 @@ class SimulationEngine:
 
         # Step 1: Governance — compute W from previous turn's SNS data
         if turn_num > 1 and self.governance:
+            opinion_dist = StatisticsCalculator.compute_opinion_distribution(
+                self.state.agents
+            )
+            exposure_summary = self._build_exposure_summary()
             self._system_risk_score = self.governance.compute_system_risk_score(
-                self.state, self.social_graph
+                self.state, self.social_graph,
+                opinion_distribution=opinion_dist,
+                exposure_summary=exposure_summary,
             )
 
         # Step 2: Opinion dynamics — inject W into R_i(t), O_i(t+1)
@@ -655,9 +689,29 @@ class SimulationEngine:
 
         # Turn 1: compute initial risk after first proposals are created
         if turn_num == 1 and self.governance:
-            self._system_risk_score = self.governance.compute_system_risk_score(
-                self.state, self.social_graph
+            opinion_dist = StatisticsCalculator.compute_opinion_distribution(
+                self.state.agents
             )
+            exposure_summary = self._build_exposure_summary()
+            self._system_risk_score = self.governance.compute_system_risk_score(
+                self.state, self.social_graph,
+                opinion_distribution=opinion_dist,
+                exposure_summary=exposure_summary,
+            )
+
+        # Compute per-agent exposure bias from their timeline
+        for agent in self.state.agents.values():
+            reachable_proposals = self.timeline.get_recent_proposals(n=5, agent_id=agent.agent_id)
+            opinions = []
+            for p in reachable_proposals:
+                pid = p.get("proposal_id")
+                if pid in agent.opinions:
+                    opinions.append(agent.opinions[pid].opinion)
+            if opinions:
+                avg = sum(opinions) / len(opinions)
+                agent.exposure_bias = round(abs(avg - 0.5) * 2, 4)
+            else:
+                agent.exposure_bias = 0.0
 
         network_updates = self._update_social_network(valid_actions)
 
@@ -694,8 +748,6 @@ class SimulationEngine:
         support_actions = counters.get("support_actions", 0)
         oppose_actions = counters.get("oppose_actions", 0)
         comment_actions = counters.get("comment_actions", 0)
-        whale_votes_recorded = counters.get("whale_votes_recorded", 0)
-
         turn_summary = {
             "turn": turn_num,
             "phase": phase,
@@ -715,7 +767,11 @@ class SimulationEngine:
             "support_actions": support_actions,
             "oppose_actions": oppose_actions,
             "comment_actions": comment_actions,
-            "whale_votes_recorded": whale_votes_recorded,
+            "total_reposts": counters.get("total_reposts", 0),
+            "avg_exposure_bias": round(
+                sum(a.exposure_bias for a in self.state.agents.values()) / len(self.state.agents)
+                if self.state.agents else 0.0, 4
+            ),
             "seed_posts_count": len(self.state.proposals) if turn_num == 1 else 0,
             "action_rationales": action_rationales,
             "belief_updates": belief_updates,
@@ -726,6 +782,7 @@ class SimulationEngine:
             "system_risk_score": self._system_risk_score,
             "num_opinions_tracked": sum(1 for a in all_agents if a.opinions),
             "network_density": round(self.social_graph.density, 4) if self.social_graph else 0.0,
+            "repost_log": list(self._repost_log),
         }
         return turn_summary
 
@@ -812,6 +869,9 @@ class SimulationEngine:
 
     def export_opinion_state_log(self) -> List[Dict]:
         return list(self._opinion_state_log)
+
+    def export_repost_log(self) -> List[Dict]:
+        return list(self._repost_log)
 
     def export_social_graph(self) -> Dict:
         return self.social_graph.to_dict() if self.social_graph else {}

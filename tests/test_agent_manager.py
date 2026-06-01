@@ -83,12 +83,6 @@ class TestProposalTarget:
         target = m._select_proposal_target(PersonaType.CONFORMIST, self._proposals(), "agent")
         assert target["proposal_id"] == 2
 
-    def test_authority_follower_picks_first(self):
-        m = _make_manager()
-        target = m._select_proposal_target(PersonaType.AUTHORITY_FOLLOWER, self._proposals(), "agent")
-        assert target["proposal_id"] == 1
-
-
 class TestAgitatorBehavior:
     def test_agitator_proposal_contains_risky_keyword(self):
         m = _make_manager()

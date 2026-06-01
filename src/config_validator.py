@@ -34,6 +34,7 @@ SIMULATION_PARAM_FIELDS: Dict[str, Any] = {
     "risk_threshold_caution": (int, float),
     "risk_threshold_warning": (int, float),
     "security_intervention_reward": bool,
+    "dynamic_network": bool,
 }
 
 INCENTIVE_PARAM_FIELDS: Dict[str, Any] = {

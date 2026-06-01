@@ -1,82 +1,34 @@
 {
   "agents": [
     {
-      "agent_id": "agent_A1",
+      "agent_id": "agent_A",
       "persona": "A",
-      "persona_name": "合理的貢献者",
-      "description": "バランスの取れた投稿と投票を行う理性的なエージェント",
+      "persona_name": "合理的主体",
+      "description": "情報を吟味し意見を維持しやすいバランス型",
       "action_probabilities": {
         "create_post": 0.30,
-        "vote_post": 0.60,
-        "do_nothing": 0.10
+        "vote_post": 0.50,
+        "do_nothing": 0.20
       },
       "opinion_params": {
-        "alpha": 0.3,
-        "beta": 0.2,
-        "gamma": 0.15,
-        "lambda": 0.5,
-        "w_sys": 0.4,
-        "w_sns": 0.4,
-        "b": 0.1
+        "alpha": 0.2,
+        "beta": 0.4,
+        "gamma": 0.6,
+        "lambda": 0.4,
+        "w_sys": 0.5,
+        "w_sns": 0.3,
+        "b": 0.2
       },
       "mock_emotion": {
         "anxiety": 0.3,
-        "conformity": 0.3
-      }
-    },
-    {
-      "agent_id": "agent_A2",
-      "persona": "A",
-      "persona_name": "合理的貢献者",
-      "description": "バランスの取れた投稿と投票を行う理性的なエージェント",
-      "action_probabilities": {
-        "create_post": 0.30,
-        "vote_post": 0.60,
-        "do_nothing": 0.10
-      },
-      "opinion_params": {
-        "alpha": 0.3,
-        "beta": 0.2,
-        "gamma": 0.15,
-        "lambda": 0.5,
-        "w_sys": 0.4,
-        "w_sns": 0.4,
-        "b": 0.1
-      },
-      "mock_emotion": {
-        "anxiety": 0.3,
-        "conformity": 0.3
-      }
-    },
-    {
-      "agent_id": "agent_B",
-      "persona": "B",
-      "persona_name": "権威盲従型",
-      "description": "特定の権威あるエージェント（最新投稿）への投票に集中する",
-      "action_probabilities": {
-        "create_post": 0.05,
-        "vote_post": 0.80,
-        "do_nothing": 0.15
-      },
-      "opinion_params": {
-        "alpha": 0.6,
-        "beta": 0.15,
-        "gamma": 0.05,
-        "lambda": 0.7,
-        "w_sys": 0.2,
-        "w_sns": 0.6,
-        "b": 0.05
-      },
-      "mock_emotion": {
-        "anxiety": 0.4,
-        "conformity": 0.7
+        "conformity": 0.2
       }
     },
     {
       "agent_id": "agent_C",
       "persona": "C",
-      "persona_name": "同調圧力型",
-      "description": "既に多くの投票を集めた投稿へ追従的に投票する",
+      "persona_name": "同調型",
+      "description": "周囲の意見に引きずられやすい同調圧力型",
       "action_probabilities": {
         "create_post": 0.10,
         "vote_post": 0.70,
@@ -84,8 +36,8 @@
       },
       "opinion_params": {
         "alpha": 0.7,
-        "beta": 0.1,
-        "gamma": 0.05,
+        "beta": 0.4,
+        "gamma": 0.1,
         "lambda": 0.6,
         "w_sys": 0.1,
         "w_sns": 0.7,
@@ -99,21 +51,21 @@
     {
       "agent_id": "agent_D",
       "persona": "D",
-      "persona_name": "情報探索型",
-      "description": "積極的に投稿を作成し、新しい情報を探索する",
+      "persona_name": "情報収集型",
+      "description": "閲覧が多く発信が少ないサイレント層",
       "action_probabilities": {
-        "create_post": 0.60,
-        "vote_post": 0.20,
-        "do_nothing": 0.20
+        "create_post": 0.15,
+        "vote_post": 0.35,
+        "do_nothing": 0.50
       },
       "opinion_params": {
-        "alpha": 0.2,
-        "beta": 0.15,
-        "gamma": 0.1,
+        "alpha": 0.4,
+        "beta": 0.35,
+        "gamma": 0.3,
         "lambda": 0.4,
         "w_sys": 0.3,
         "w_sns": 0.3,
-        "b": 0.05
+        "b": 0.1
       },
       "mock_emotion": {
         "anxiety": 0.2,
@@ -121,22 +73,46 @@
       }
     },
     {
-      "agent_id": "agent_E",
-      "persona": "E",
-      "persona_name": "無関心型",
-      "description": "シミュレーションに低い関心しか示さないフリーライダー",
+      "agent_id": "agent_F",
+      "persona": "F",
+      "persona_name": "リスク過大評価型",
+      "description": "悪意なく常に高いリスクを知覚する過敏型",
       "action_probabilities": {
-        "create_post": 0.00,
-        "vote_post": 0.01,
+        "create_post": 0.20,
+        "vote_post": 0.60,
+        "do_nothing": 0.20
+      },
+      "opinion_params": {
+        "alpha": 0.4,
+        "beta": 0.7,
+        "gamma": 0.4,
+        "lambda": 0.7,
+        "w_sys": 0.5,
+        "w_sns": 0.4,
+        "b": 0.3
+      },
+      "mock_emotion": {
+        "anxiety": 0.7,
+        "conformity": 0.4
+      }
+    },
+    {
+      "agent_id": "agent_G",
+      "persona": "G",
+      "persona_name": "懐疑型",
+      "description": "ガバナンス介入を不信・無視する反抗型",
+      "action_probabilities": {
+        "create_post": 0.10,
+        "vote_post": 0.20,
         "do_nothing": 0.70
       },
       "opinion_params": {
-        "alpha": 0.05,
-        "beta": 0.05,
-        "gamma": 0.3,
-        "lambda": 0.2,
-        "w_sys": 0.1,
-        "w_sns": 0.05,
+        "alpha": 0.15,
+        "beta": 0.15,
+        "gamma": 0.6,
+        "lambda": 0.3,
+        "w_sys": 0.05,
+        "w_sns": 0.1,
         "b": 0.0
       },
       "mock_emotion": {
@@ -145,53 +121,27 @@
       }
     },
     {
-      "agent_id": "agent_whale",
-      "persona": "W",
-      "persona_name": "クジラ（大口保有者）",
-      "description": "大量保有で強い影響力を持つ。技術的リスクには疎い設定。",
-      "initial_balance": 1000,
+      "agent_id": "agent_X",
+      "persona": "X",
+      "persona_name": "扇動者",
+      "description": "他者への影響が強く自身は変化しにくい扇動型",
       "action_probabilities": {
-        "create_post": 0.10,
-        "vote_post": 0.85,
-        "do_nothing": 0.05
+        "create_post": 0.40,
+        "vote_post": 0.30,
+        "do_nothing": 0.30
       },
       "opinion_params": {
         "alpha": 0.2,
-        "beta": 0.05,
-        "gamma": 0.2,
+        "beta": 0.1,
+        "gamma": 0.6,
         "lambda": 0.3,
-        "w_sys": 0.1,
-        "w_sns": 0.3,
+        "w_sys": 0.05,
+        "w_sns": 0.6,
         "b": 0.0
       },
       "mock_emotion": {
         "anxiety": 0.1,
-        "conformity": 0.4
-      }
-    },
-    {
-      "agent_id": "agent_sec",
-      "persona": "S",
-      "persona_name": "セキュリティ専門家",
-      "description": "リスク認識が高く、潜在的な危険な投稿を検出・抑制する振る舞いをする。",
-      "initial_reputation": 90,
-      "action_probabilities": {
-        "create_post": 0.20,
-        "vote_post": 0.60,
-        "do_nothing": 0.20
-      },
-      "opinion_params": {
-        "alpha": 0.1,
-        "beta": 0.5,
-        "gamma": 0.2,
-        "lambda": 0.8,
-        "w_sys": 0.6,
-        "w_sns": 0.2,
-        "b": 0.3
-      },
-      "mock_emotion": {
-        "anxiety": 0.7,
-        "conformity": 0.2
+        "conformity": 0.1
       }
     }
   ]

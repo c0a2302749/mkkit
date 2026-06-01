@@ -86,6 +86,8 @@ class StatisticsLogger:
                 "opinion_divergence": 0.0,
             })
 
+        metrics["avg_exposure_bias"] = turn_summary.get("avg_exposure_bias", 0.0)
+
         return metrics
 
     @staticmethod
@@ -154,8 +156,7 @@ class StatisticsLogger:
                 "risky_vote_share": turn_summary.get("risky_vote_share", 0.0),
                 "risky_proposals_created": turn_summary.get("risky_proposals_created", 0),
                 "risky_discussion_messages": turn_summary.get("risky_discussion_messages", 0),
-
-                "whale_votes_recorded": turn_summary.get("whale_votes_recorded", 0),
+                "total_reposts": turn_summary.get("total_reposts", 0),
             }
             record.update(action_metrics)
 

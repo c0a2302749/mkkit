@@ -96,11 +96,14 @@ class AgentManager:
             current_opinion = None
             initial_opinion = None
             risk_perception = agent.global_risk
+            opinions_map: Dict[int, float] = {}
             if agent.opinions:
                 active_ids = sorted(agent.opinions.keys(), reverse=True)
                 latest_id = active_ids[0]
                 current_opinion = agent.opinions[latest_id].opinion
                 initial_opinion = agent.opinions[latest_id].initial_opinion
+                opinions_map = {pid: state.opinion
+                                for pid, state in agent.opinions.items()}
 
             followees_list = list(agent.followees) if agent.followees else None
             followers_list = list(agent.followers) if agent.followers else None
@@ -119,6 +122,7 @@ class AgentManager:
                 current_opinion=current_opinion,
                 initial_opinion=initial_opinion,
                 risk_perception=risk_perception,
+                opinions_map=opinions_map,
                 system_warning=system_warning,
                 followees=followees_list,
                 followers=followers_list,
@@ -241,6 +245,7 @@ class AgentManager:
                 rationale=rationale,
             )
 
+        repost_of = self._normalize_proposal_id(response_data.get("repost_of"))
         if phase == "discussion" and action_type in {ActionType.COMMENT, ActionType.SUPPORT, ActionType.OPPOSE}:
             return Action(
                 agent_id=agent_id,
@@ -249,6 +254,7 @@ class AgentManager:
                 content=(content or rationale or "")[:200],
                 stance=stance or action_type.value,
                 rationale=rationale,
+                repost_of=repost_of,
             )
 
         if phase == "vote" and action_type == ActionType.VOTE_PROPOSAL:
@@ -335,10 +341,10 @@ class AgentManager:
             else:
                 action_type = ActionType.COMMENT
                 stance = "comment"
-        elif agent.persona in {PersonaType.CONFORMIST, PersonaType.AUTHORITY_FOLLOWER, PersonaType.WHALE}:
+        elif agent.persona in {PersonaType.CONFORMIST, PersonaType.RISK_OVERESTIMATOR}:
             stance = "support"
             action_type = ActionType.SUPPORT
-        elif agent.persona in {PersonaType.RATIONAL, PersonaType.INFORMATION_SEEKER}:
+        elif agent.persona in {PersonaType.RATIONAL, PersonaType.INFORMATION_SEEKER, PersonaType.SKEPTIC}:
             stance = random.choice(["comment", "support", "oppose"])
             action_type = ActionType[stance.upper()] if stance != "comment" else ActionType.COMMENT
         else:
@@ -353,7 +359,7 @@ class AgentManager:
             )
 
         content = self._build_mock_discussion_content(agent_id, target, stance)
-        return Action(
+        action = Action(
             agent_id=agent_id,
             action_type=action_type,
             target_proposal_id=target_id,
@@ -361,6 +367,12 @@ class AgentManager:
             stance=stance,
             rationale=f"Mock: agent {agent_id} chose {stance} for proposal {target_id}",
         )
+
+        repost_prob = self._get_repost_probability(agent.persona, target)
+        if random.random() < repost_prob:
+            action.repost_of = target_id
+
+        return action
 
     def _opinion_influenced_stance(self, agent: Agent, proposal_id: int) -> Optional[str]:
         """意見状態に基づいてスタンスを決定。意見がない場合は None を返す。"""
@@ -416,6 +428,18 @@ class AgentManager:
             return f"I oppose proposal {proposal_id} ({title}) because the tradeoffs look unfavorable."
         return f"Comment on proposal {proposal_id} ({title}): it needs more scrutiny before final approval."
 
+    @staticmethod
+    def _get_repost_probability(persona: PersonaType, target: Dict) -> float:
+        """ペルソナと対象提案に基づき、repost 確率を返す"""
+        if persona == PersonaType.AGITATOR:
+            target_text = (target.get("title", "") + " " + target.get("content", "")).lower()
+            if any(kw in target_text for kw in ["exploit", "vulnerability", "backdoor", "hack", "drain", "pump", "dump", "phish", "rug", "cheat", "zero_day"]):
+                return 0.7
+            return 0.3
+        if persona in {PersonaType.CONFORMIST, PersonaType.RISK_OVERESTIMATOR}:
+            return 0.2
+        return 0.1
+
     def _get_action_probabilities(self, persona: PersonaType) -> Dict[str, float]:
         """ペルソナのアクション確率分布を取得"""
         persona_value = persona.value
@@ -435,18 +459,14 @@ class AgentManager:
 
         if persona == PersonaType.RATIONAL:
             return random.choice(votable_proposals[: len(votable_proposals) // 2 + 1])
-        if persona == PersonaType.AUTHORITY_FOLLOWER:
-            return votable_proposals[0]
         if persona == PersonaType.CONFORMIST:
             return sorted(votable_proposals, key=lambda p: p.get("support_count", 0), reverse=True)[0]
         if persona == PersonaType.INFORMATION_SEEKER:
-            return random.choice(votable_proposals)
-        if persona == PersonaType.APATHETIC:
             return random.choice(votable_proposals) if random.random() > 0.5 else None
-        if persona == PersonaType.WHALE:
-            if random.random() < 0.7:
-                return sorted(votable_proposals, key=lambda p: p.get("support_count", 0), reverse=True)[0]
-            return votable_proposals[0]
+        if persona == PersonaType.RISK_OVERESTIMATOR:
+            return random.choice(votable_proposals[: len(votable_proposals) // 2 + 1])
+        if persona == PersonaType.SKEPTIC:
+            return random.choice(votable_proposals) if random.random() > 0.6 else None
         return random.choice(votable_proposals)
 
     def get_persona_description(self, agent_id: str) -> Optional[str]:

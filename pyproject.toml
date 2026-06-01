@@ -12,3 +12,9 @@ dependencies = [
 	"matplotlib>=3.10.9",
 	"networkx>=3.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+    "pytest-asyncio>=1.4.0",
+]

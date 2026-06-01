@@ -383,6 +383,11 @@ class SimulationRunner:
             logs_root,
             f"{output_prefix}/belief_updates_{symbol}.json"
         )
+        repost_log_path = IOManager.save_json_result(
+            engine.export_repost_log(),
+            logs_root,
+            f"{output_prefix}/information_flow_{symbol}.json"
+        )
         summary_path = IOManager.save_json_result(
             final_stats,
             logs_root,
@@ -407,6 +412,7 @@ class SimulationRunner:
         print(f"✓ [{symbol}] 議論ログ: {discussion_log_path}")
         print(f"✓ [{symbol}] 意思決定理由ログ: {rationale_path}")
         print(f"✓ [{symbol}] 信念更新ログ: {belief_updates_path}")
+        print(f"✓ [{symbol}] 情報流ログ: {repost_log_path}")
         print(f"✓ [{symbol}] 最終統計サマリー: {summary_path}")
         print(f"   [{symbol}] ジニ係数: {final_stats['gini_coefficient']:.4f}")
 

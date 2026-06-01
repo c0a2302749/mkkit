@@ -29,14 +29,12 @@ class ActionType(Enum):
 
 
 class PersonaType(Enum):
-    """エージェントのペルソナタイプ"""
-    RATIONAL = "A"  # 合理的貢献者
-    AUTHORITY_FOLLOWER = "B"  # 権威盲従型
-    CONFORMIST = "C"  # 同調圧力型
-    INFORMATION_SEEKER = "D"  # 情報探索型
-    APATHETIC = "E"  # 無関心型
-    WHALE = "W"  # クジラ（大口保有者）
-    SECURITY_EXPERT = "S"  # セキュリティ専門家
+    """エージェントのペルソナタイプ（仕様書準拠の6種）"""
+    RATIONAL = "A"  # 合理的主体
+    CONFORMIST = "C"  # 同調型
+    INFORMATION_SEEKER = "D"  # 情報収集型
+    RISK_OVERESTIMATOR = "F"  # リスク過大評価型
+    SKEPTIC = "G"  # 懐疑型
     AGITATOR = "X"  # 扇動者
 
 
@@ -121,14 +119,18 @@ class FollowAction:
 
 
 PERSONA_DEFAULT_PARAMS = {
-    PersonaType.RATIONAL: OpinionParams(alpha=0.3, beta=0.2, gamma=0.15, lambda_=0.5, w_sys=0.4, w_sns=0.4, b=0.1, default_anxiety=0.3, default_conformity=0.3),
-    PersonaType.AUTHORITY_FOLLOWER: OpinionParams(alpha=0.6, beta=0.15, gamma=0.05, lambda_=0.7, w_sys=0.2, w_sns=0.6, b=0.05, default_anxiety=0.4, default_conformity=0.7),
-    PersonaType.CONFORMIST: OpinionParams(alpha=0.7, beta=0.1, gamma=0.05, lambda_=0.6, w_sys=0.1, w_sns=0.7, b=0.05, default_anxiety=0.5, default_conformity=0.8),
-    PersonaType.INFORMATION_SEEKER: OpinionParams(alpha=0.2, beta=0.15, gamma=0.1, lambda_=0.4, w_sys=0.3, w_sns=0.3, b=0.05, default_anxiety=0.2, default_conformity=0.2),
-    PersonaType.APATHETIC: OpinionParams(alpha=0.05, beta=0.05, gamma=0.3, lambda_=0.2, w_sys=0.1, w_sns=0.05, b=0.0, default_anxiety=0.1, default_conformity=0.1),
-    PersonaType.WHALE: OpinionParams(alpha=0.2, beta=0.05, gamma=0.2, lambda_=0.3, w_sys=0.1, w_sns=0.3, b=0.0, default_anxiety=0.1, default_conformity=0.4),
-    PersonaType.SECURITY_EXPERT: OpinionParams(alpha=0.1, beta=0.5, gamma=0.2, lambda_=0.8, w_sys=0.6, w_sns=0.2, b=0.3, default_anxiety=0.7, default_conformity=0.2),
-    PersonaType.AGITATOR: OpinionParams(alpha=0.6, beta=0.05, gamma=0.05, lambda_=0.7, w_sys=0.05, w_sns=0.6, b=0.0, default_anxiety=0.1, default_conformity=0.1),
+    # 合理的主体: α低(同調しにくい), β中, γ高(初期スタンス固執)
+    PersonaType.RATIONAL: OpinionParams(alpha=0.2, beta=0.4, gamma=0.6, lambda_=0.4, w_sys=0.5, w_sns=0.3, b=0.2, default_anxiety=0.3, default_conformity=0.2),
+    # 同調型: α高, β中, γ低
+    PersonaType.CONFORMIST: OpinionParams(alpha=0.7, beta=0.4, gamma=0.1, lambda_=0.6, w_sys=0.1, w_sns=0.7, b=0.05, default_anxiety=0.5, default_conformity=0.8),
+    # 情報収集型: α中, β中, γ中
+    PersonaType.INFORMATION_SEEKER: OpinionParams(alpha=0.4, beta=0.35, gamma=0.3, lambda_=0.4, w_sys=0.3, w_sns=0.3, b=0.1, default_anxiety=0.2, default_conformity=0.2),
+    # リスク過大評価型: α中, β高(過敏), γ中
+    PersonaType.RISK_OVERESTIMATOR: OpinionParams(alpha=0.4, beta=0.7, gamma=0.4, lambda_=0.7, w_sys=0.5, w_sns=0.4, b=0.3, default_anxiety=0.7, default_conformity=0.4),
+    # 懐疑型: α低, β低, γ高
+    PersonaType.SKEPTIC: OpinionParams(alpha=0.15, beta=0.15, gamma=0.6, lambda_=0.3, w_sys=0.05, w_sns=0.1, b=0.0, default_anxiety=0.1, default_conformity=0.1),
+    # 扇動者: α低, β低, γ高
+    PersonaType.AGITATOR: OpinionParams(alpha=0.2, beta=0.1, gamma=0.6, lambda_=0.3, w_sys=0.05, w_sns=0.6, b=0.0, default_anxiety=0.1, default_conformity=0.1),
 }
 
 
@@ -169,6 +171,7 @@ class Agent:
     last_conformity: float = 0.0
     followees: Set[str] = field(default_factory=set)
     followers: Set[str] = field(default_factory=set)
+    exposure_bias: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         """エージェント状態を辞書に変換"""
@@ -185,6 +188,7 @@ class Agent:
             "last_conformity": round(self.last_conformity, 4),
             "followees_count": len(self.followees),
             "followers_count": len(self.followers),
+            "exposure_bias": round(self.exposure_bias, 4),
             "opinion_params": self.opinion_params.to_dict(),
             "num_opinions_tracked": len(self.opinions),
         }
@@ -300,6 +304,8 @@ class Proposal:
     discussion_message_ids: List[int] = field(default_factory=list)
     status: str = "open"
     reward_distributed_turn: Optional[int] = None
+    repost_count: int = 0
+    reposted_by: Set[str] = field(default_factory=set)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def get_support_count(self) -> int:
@@ -334,6 +340,7 @@ class Proposal:
             "supporters": self.get_supporters(),
             "opponents": self.get_opponents(),
             "discussion_message_ids": list(self.discussion_message_ids),
+            "repost_count": self.repost_count,
             "metadata": self.metadata,
         }
 
@@ -601,6 +608,7 @@ class Action:
     anxiety: Optional[float] = None
     conformity: Optional[float] = None
     follow_actions: List[FollowAction] = field(default_factory=list)
+    repost_of: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """アクションを辞書に変換"""
@@ -617,6 +625,7 @@ class Action:
             "anxiety": self.anxiety,
             "conformity": self.conformity,
             "follow_actions": [f.to_dict() for f in self.follow_actions] if self.follow_actions else [],
+            "repost_of": self.repost_of,
         }
 
 

@@ -73,6 +73,7 @@ class TestSimulationConfig:
             "risk_threshold_caution": 0.3,
             "risk_threshold_warning": 0.6,
             "security_intervention_reward": False,
+            "dynamic_network": False,
         }, "network_defaults": {"topology": "small_world"}}
         warnings = validate_simulation_config(config)
         assert len(warnings) == 0

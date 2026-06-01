@@ -15,7 +15,8 @@
     "security_intervention_reward": false,
     "risk_threshold_caution": 0.3,
     "risk_threshold_warning": 0.6,
-    "llm_concurrency": 5
+    "llm_concurrency": 5,
+    "dynamic_network": false
   },
   "network_defaults": {
     "topology": "small_world",
