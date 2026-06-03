@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
 import textwrap
 from datetime import datetime
@@ -70,6 +71,54 @@ def set_event_producer(producer: EventProducer) -> None:
     """テストやランタイムでプロデューサを差し替えるために公開"""
     global _GLOBAL_PRODUCER
     _GLOBAL_PRODUCER = producer
+
+
+class WebStreamingProducer(NoopProducer):
+    """Web SSE 配信用プロデューサ
+
+    シミュレーション中のイベントを thread-safe な queue.Queue に積み、
+    HTTP サーバの SSE エンドポイントからブラウザに配信する。
+    全イベントを内部バッファにも保持し、初期データ要求に応える。
+    """
+
+    def __init__(self, q: queue.Queue, max_buffer: int = 2000):
+        super().__init__()
+        self._queue = q
+        self._buffer: List[Dict[str, Any]] = []
+        self._max_buffer = max_buffer
+        self._running = True
+
+    def publish(self, topic: str, event: Dict[str, Any]) -> None:
+        # stdout logging (via NoopProducer)
+        print("EVENT:", topic, json.dumps(event, ensure_ascii=False))
+        record = {"topic": topic, "event": event}
+        self._buffer.append(record)
+        if len(self._buffer) > self._max_buffer:
+            self._buffer.pop(0)
+        if self._running:
+            try:
+                self._queue.put_nowait(record)
+            except queue.Full:
+                pass
+
+    def get_initial_data(self, limit: int = 50) -> Dict[str, List]:
+        """直近の proposals / discussion_messages を返す"""
+        proposals = []
+        discussions = []
+        for item in self._buffer[-limit:]:
+            t = item["topic"]
+            if t == "proposals":
+                proposals.append(item["event"])
+            elif t == "discussion_messages":
+                discussions.append(item["event"])
+        return {"proposals": proposals, "discussions": discussions}
+
+    def mark_ended(self) -> None:
+        self._running = False
+        try:
+            self._queue.put_nowait({"topic": "system", "event": {"type": "simulation_end"}})
+        except queue.Full:
+            pass
 
 
 class CLIStreamingProducer(NoopProducer):

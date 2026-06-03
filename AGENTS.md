@@ -8,6 +8,16 @@ uv run main.py --llm mock --turns 10 --agents 3
 uv run main.py --seed 12345
 ```
 
+## Run simulation with live web timeline
+
+```bash
+uv run serve_timeline.py --turns 50 --agents 10 --llm mock
+uv run serve_timeline.py --seed 42 --turns 20 --agents 5 --port 8765
+uv run serve_timeline.py --turns 100 --agents 50 --llm mock --no-browser
+```
+
+Opens a browser at `http://127.0.0.1:8765` showing real-time proposals & discussion messages as the simulation runs. Uses SSE for live updates. Auto-opens the browser unless `--no-browser` is set.
+
 The default `--llm` is `azure` (requires `.env`). Pass `--llm mock` to avoid Azure dependency.
 
 ## Generate plots after a run
